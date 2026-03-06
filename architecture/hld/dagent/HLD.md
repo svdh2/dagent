@@ -38,19 +38,17 @@ Writing control flow in plain text or markdown is inherently ambiguous. Agents n
 
 ### Target Audience & Positioning
 
-Dagent's audience evolves with the roadmap. **Phases 1-4 target developers** -- engineers building agent workflows who want deterministic control flow and explicit state machines instead of model-driven orchestration. The DSL is a genuine programming language with state machines, typed channels, pattern matching, and concurrency primitives.
+**Primary motivation**: Dagent exists because the author needs more deterministic and reliable agents to scale agentic workloads. Current agent frameworks produce inefficient plans for tasks where the control flow is already known to the developer. The LLM is asked to "figure out" orchestration that could be expressed directly in code — wasting tokens, latency, and reliability.
 
-**Phase 5 introduces the Agent Designer**, the tool that bridges the gap to domain experts. Once the Designer exists, domain experts describe what they want in natural language, the Designer generates `.dg` files, and the domain expert reviews and debugs the agent's behavior with Studio's visual tools. Until Phase 5, Dagent is a code-first developer tool.
+**Why a DSL**: Writing agent orchestration in general-purpose languages (Python, TypeScript) is high-cognitive-load. The resulting code buries agent logic under boilerplate, framework abstractions, and glue code. A purpose-built language makes control flow, state machines, and inter-agent communication explicit and inspectable. This is a bet that the language and tooling cost pays for itself in agent reliability and debuggability.
 
-This two-phase audience model drives the major design decisions:
+**Target audience**: Developers building agent workflows who want deterministic control flow and explicit state machines instead of model-driven orchestration. Other users finding value in Dagent would be a genuine benefit but is not a requirement — the project is justified by the author's own needs.
 
-**The DSL is an output format optimized for human comprehension, not an input format competing with Python.** State machines, transitions, record definitions, and prompt blocks are structurally more readable than Python framework equivalents. A developer can read `state diagnosing:` followed by `transition escalating` faster than they can trace the equivalent LangGraph callback chain. But the raw `.dg` syntax -- channels with modes, `bind`/`->` channel sends, `transition{}` blocks, `ctx` mutation, `match`/`case`, `try`/`recover` -- requires programming literacy to write or debug without tooling assistance.
+**Determinism is the core value proposition.** When a model-driven agent does something unexpected, there's nothing to read — the LLM just decided. In Dagent, the control flow is explicit and inspectable: which state was the agent in, what did the prompt return, which branch did it take?
 
-**Determinism is the killer feature -- for developers now, for domain experts later.** When a model-driven agent does something unexpected, there's nothing to read -- the LLM just decided. In Dagent, the control flow is explicit and inspectable: which state was the agent in, what did the prompt return, which branch did it take?
+**`@python def` is a trust and comprehension boundary.** Users see typed function signatures as opaque actions with clear inputs and outputs. Standard library calls (like `dtools.file_read`, `dtools.web_search`) read like plain-English operations.
 
-**`@python def` is a trust and comprehension boundary, not a leaky abstraction.** Users see typed function signatures as opaque actions with clear inputs and outputs. They never need to look inside. Standard library calls (like `dtools.file_read`, `dtools.web_search`) are even simpler -- they read like plain-English operations with no Python behind them.
-
-**No existing framework offers this trajectory.** Every major agent framework in 2025-2026 (LangGraph, CrewAI, Pydantic AI, OpenAI Agents SDK, Claude Agent SDK, Google ADK) is code-first with no built-in path to non-developer accessibility. Dagent starts in the same place but the DSL's structural readability is designed from day one to be the substrate that the Agent Designer and Studio build on.
+**The Agent Designer** (Phase 5+) is a north-star aspiration — a conversational tool that generates `.dg` files for domain experts. It is not a guaranteed deliverable. The DSL must be valuable on its own as a developer tool, without the Designer.
 
 **Dagent is not a workflow platform.** Because Studio presents agent programs as visual graphs, it is easy to mistake Dagent for a workflow automation platform like n8n, Make, or Zapier. The resemblance is superficial. Workflow platforms are DAG engines: the user wires together nodes and the platform executes them in order. Dagent inverts this: the agent is the organizing principle. Each agent is a state machine with typed channels, pattern-matched transitions, scoped memory, and dynamic sub-agent spawning.
 
@@ -61,7 +59,7 @@ The practical consequences of this distinction:
 - **Memory and learning**: Workflow platforms have limited per-execution state. Dagent has volatile `store.run.*`, persistent `store.agent.*`, plus named KB stores passed as explicit parameters.
 - **Dynamic behavior**: A workflow DAG is fixed at design time. A Dagent program can spawn agents at runtime, pass `AgentSpec` values through channels, and adapt its coordination topology on the fly.
 
-Where workflow platforms excel is connecting to hundreds of integrations with minimal code. Dagent is for agent programs where the complexity is in the agent coordination itself -- multi-step reasoning, multi-agent collaboration, adaptive planning -- and where deterministic, inspectable control flow is more important than breadth of pre-built connectors.
+Where workflow platforms excel is connecting to hundreds of integrations with minimal code. Dagent is for agent programs where the complexity is in the agent coordination itself — multi-step reasoning, multi-agent collaboration, adaptive planning — and where deterministic, inspectable control flow is more important than breadth of pre-built connectors.
 
 ## Design
 
@@ -75,8 +73,7 @@ Dagent is a domain-specific language (DSL) with a dedicated file format (`.dg` f
 
 ```
 my_agent_project/
-  pyproject.toml          # Dagent version + Python dependencies
-  dagent.toml             # Runtime configuration (models, security, etc.)
+  pyproject.toml          # Dagent version, Python dependencies, and runtime configuration
   research_team.dg        # Top-level agent
   agents/
     researcher.dg
@@ -100,9 +97,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+
+[tool.dagent]
+# Runtime configuration lives here (see Configuration section for full reference)
+default_model = "default"
 ```
 
-This keeps agent projects self-contained and reproducible — the dagent version, Python dependencies, and runtime configuration are all versioned together.
+This keeps agent projects self-contained and reproducible — the dagent version, Python dependencies, and runtime configuration are all versioned together in a single `pyproject.toml`.
 
 **DSL versioning**: The dagent version pin in `pyproject.toml` is the backward compatibility mechanism. Each agent project locks to a dagent version range. Breaking language changes bump the minor version.
 
@@ -110,7 +111,7 @@ This keeps agent projects self-contained and reproducible — the dagent version
 1. **Dagent DSL** -- the language users write (`.dg` files)
 2. **Dagent IR** -- the intermediate representation: a graph of Python class instances (IR nodes) that mirror the DSL syntax exactly. Every IR node carries a backlink to its source location and validates its structure at construction time. IR can be produced by two paths: (a) the `.dg` parser (primary, from Phase 1), or (b) direct Python instantiation (for programmatic generation and testing). See ADR-002
 3. **Parser** (Phase 1) -- reads `.dg` source, performs parse-time checks, resolves references, and produces Dagent IR
-4. **Runtime** -- executes over the IR graph using execution pointers and a context. Prompts are invoked through two compiler-managed mechanisms: `prompt_state` (blocking) and inline prompts in regular states (non-blocking, with `route` blocks). Both are desugared by the compiler into channel operations (see ADR-003)
+4. **Runtime** -- executes over the IR graph using execution pointers and a context. Prompts are invoked as inline prompt blocks within states, using `route` blocks (non-blocking, multi-channel) or terminal `transition` blocks (blocking, single-source). Both are desugared by the compiler into channel operations (see ADR-003)
 5. **LLM Gateway** -- a channel-based service for centralized LLM call management. Receives `PromptRequest` records asynchronously, queues them in a per-provider FIFO with configurable concurrency, optional priority lanes, and delivers `PromptResult` records back to agents' reply channels. Ships with an Anthropic provider; additional providers can be added behind the same interface
 6. **Python Interop Layer** -- allows Dagent programs to call into Python functions and libraries
 7. **Channel System** -- the foundational concurrency primitive; typed conduits for all inter-agent event communication
@@ -126,12 +127,12 @@ This keeps agent projects self-contained and reproducible — the dagent version
 
 | Term | Definition |
 |------|-----------|
-| State Machine | An intra-agent control flow construct where an agent transitions between named states. Each state has a signature, a body, and ends with a `transition{}` block or `return`. Two built-in semantic states: `start` (initial, receives input via stdin) and `stop` (terminal). `return value` sends an `AgentComplete(value)` record on stdout then transitions to `stop` |
+| State Machine | An intra-agent control flow construct where an agent transitions between named states. Each state has a signature, a body, and ends with a `transition{}` block, `return`, or immediate transition (`->`). Two built-in semantic states: `start` (initial, receives input via stdin) and `stop` (terminal). `return value` sends the value to the bound result channel and `AgentComplete` on stdout, then transitions to `stop` |
 | Transition Block | The construct that ends every non-terminal state. A multi-channel select with pattern matching: the agent blocks until a message on any listed channel matches a pattern, then transitions to the target state with data extracted from the message. Supports an optional `timeout(seconds)` clause |
 | timeout clause | An optional clause in a `transition{}` block that fires when no channel message matches within the specified duration. At most one per `transition{}` block |
 | Store Block | The `store:` block at the top of an agent definition declares typed fields with initial values under `run:` (volatile, per-instance) and `agent:` (persistent, cross-run) sub-scopes. Types are checked at parse-time; assignments validated at runtime. On agent crash, the `store.run` state is captured in the `ChildError` snapshot and trace |
-| ref | An agent reference — a value returned by `spawn` that uniquely identifies a running agent. Composed of the agent's **label** (provided at spawn or auto-generated as a UUID) scoped to its parent. Refs are opaque values in the DSL — agents use them with `kill()` and for matching on `children` |
-| Sub-Agent | An agent dynamically spawned by another agent at runtime. Sub-agents may be run-to-completion (returning a result on stdout) or long-lived (running indefinitely, communicating through explicitly bound channels) |
+| ref | An agent reference — a value returned by `spawn` that uniquely identifies a running agent. Composed of the agent's **label** (provided at spawn or auto-generated as a UUID) scoped to its parent. Refs are opaque values in the DSL — agents use them with `wrap_up()` and for matching on `children` |
+| Sub-Agent | An agent dynamically spawned by another agent at runtime. Sub-agents may be run-to-completion (returning a result via a bound result channel) or long-lived (running indefinitely, communicating through explicitly bound channels) |
 | MainAgent | The designated entry point agent in a `.dg` file, named `main`. When a `.dg` file is executed or imported, the MainAgent is the agent that gets instantiated. Other agents defined in the file are internal/private |
 | AgentSpec | An opaque value representing a deferred agent instantiation. Produced by calling an agent's name with arguments without `spawn`. Captures the agent type and bound arguments but does not start execution. Only `spawn` activates an `AgentSpec`. Specs support partial application. `AgentSpec` values are first-class — they can be passed as agent arguments, sent through channels, stored in context, and returned from prompts |
 | def | Keyword for defining a reusable block of deterministic logic. Defined at the file level (outside agent definitions). A `def` cannot access channels, KB stores, `prompt`, `spawn`, or agent context — it is purely a data transformation. `@python def` has two invocation modes: **Mode A (default, synchronous)** — blocks and returns inline; **Mode B (background, opt-in)** — runs asynchronously and reports via a `route` block |
@@ -187,16 +188,22 @@ List comprehensions with optional `if` filters are included because filtering an
 
 | Term | Definition |
 |------|-----------|
-| Record | A data structure definition with fields and inline enum definitions. Records are immutable after construction — fields cannot be reassigned. To modify, create a new record with updated fields. Immutability enables zero-copy sharing across agents via channels and spawn parameters. Record equality uses recursive structural comparison |
+| Record | A data structure definition with fields and inline enum definitions. Records are mutable within a single state's execution. At state boundaries (transitions, channel sends, spawn parameters), records are deep-copied — the receiving side gets a logically independent instance. For mutable state across states within an agent, use `store.run.*` |
 | DefError | Built-in record delivered on a reply channel when a background `@python def` (Mode B) raises an exception. Contains: `function` (qualified name), `error` (error message), `traceback` (Python traceback string). Unhandled `DefError` propagates via the normal error system |
-| dtools | The standard tool library that ships with the Dagent runtime. Provides common operations as procedures callable from any state or def. Configured and scoped via `dagent.toml`. Follows the same Mode A/Mode B distinction as `@python def`: by default (Mode A), dtools are synchronous. Mode B (background, with `route` block) is available but not the default. dtools are implemented incrementally as example agents require them |
+| dtools | The standard tool library of `@python tool` definitions that ship with the Dagent runtime. Provides common operations as procedures callable from any state or def. Configured and scoped via `[tool.dagent]` in `pyproject.toml`. Follows the same Mode A/Mode B distinction as `@python def`: by default (Mode A), dtools are synchronous. Mode B (background, with `route` block) is available but not the default. dtools are implemented incrementally as example agents require them |
 
 - Data structures defined with the `record` keyword, inspired by JSON Schema but easier to read and write
 - Records support inline enum definitions for constrained fields
-- **Records are immutable after construction**. To "modify" a record, create a new one with updated fields using a copy-with-changes pattern. Immutability enables zero-copy sharing across agents via channels or spawn parameters
-- **Record equality uses recursive structural comparison**. Two records are equal if they have the same type and all fields are recursively equal. This means `store.run.ticket == ticket` works correctly even though `store.run.ticket` is a mutable deep copy
 
-**Mutability boundary**: `store.run.*` and `store.agent.*` fields are mutable; everything else is immutable. Records passed on channels, via spawn parameters, returned from LLM prompts, and stored in KB stores are all immutable. Store fields hold Python-native mutable values — lists, dicts, and scalar fields that support mutation operations. If an immutable record is placed in a store field, the record itself remains immutable — but the store field pointing to it can be reassigned.
+**Mutability model**:
+
+- **Records are mutable within a single state's execution.** Fields can be reassigned, list fields can be appended to, etc. — but only during the state that owns the record.
+- **Records are copied at state boundaries.** When a state transitions (via `->`, `return`, or `transition{}`), records passed as state parameters are copied. The receiving state gets a fresh mutable instance.
+- **For mutable state across states, use `store.run.*`.** The store is the mechanism for carrying mutable data across state boundaries within an agent.
+- **Deep copy for channel sends.** When a record is sent to a channel (`value -> channel`), the runtime deep-copies the record. The sent record is logically independent — mutations by either side do not affect the other.
+- **Same for spawn parameters.** Records passed to `spawn` are deep-copied. The child gets a logically independent instance.
+- **Copy metrics.** The runtime tracks deep copy costs (count, size, duration) as `record_copy` trace events, enabling developers to identify hot paths where copy overhead is significant and optimize data structures accordingly.
+- **`store.run.*` and `store.agent.*` fields are mutable.** Store fields hold mutable values — records, lists, dicts, and scalars. Records in stores behave the same as records in state locals: mutable within the current state.
 
 - Record validation enforced by the runtime
 - **Record comments are LLM output instructions**. When a prompt uses `output: SomeRecord`, the interpreter includes the record's comments in the LLM request. Comments should be written for the LLM audience — clear, explicit, and unambiguous
@@ -305,6 +312,81 @@ state fetching_with_cancel(url: str):
 
 **Boundary with `dtools.*`**: Common operations (file I/O, search, web, git) are available as `dtools.*` procedures. `@python def` is for domain-specific operations. There is no shell/bash tool — agents that need to run external commands provide specific `@python def` tools for each operation.
 
+#### `await` Keyword
+
+`await` suspends a state's execution until an asynchronous operation completes, then resumes at the point after the `await` expression. It can be used anywhere in a state body.
+
+**Works with**: inline prompts, background `@python def`, `dtools` calls, and `prompt_context_compact`.
+
+**Desugars to**: The compiler creates an ephemeral channel, routes the async result to it, and suspends the state until a message arrives.
+
+```dagent
+state analyzing(data: Data):
+  y = compute(data)
+  result = await prompt(name="analyze"):
+    system: You are an analyst.
+    user: Analyze {data.content}
+    output: Analysis
+
+  # execution resumes here after prompt returns
+  if result.confidence > 0.8:
+    -> done(result, y)
+  else:
+    -> retry(data)
+```
+
+**`await` with `try/recover`** — unifies sync and async error handling:
+
+```dagent
+state fetching(url: str):
+  try:
+    content = await fetch_page(url)
+    -> processing(content)
+  recover:
+    -> failed("fetch failed")
+```
+
+`try/recover` works identically for synchronous expressions and `await` expressions. This eliminates the need for separate error handling patterns for sync vs. async operations.
+
+**When to use `await` vs. `route`/`transition`**:
+
+| Situation | Use |
+|---|---|
+| Single async operation, wait for result | `await` |
+| Single async operation with error handling | `try/recover` + `await` |
+| Multiple concurrent async operations | `route` on each, state-level `transition` |
+| Async result plus other channel sources (children, user_in, etc.) | `route` + `transition` |
+| Streaming with `stream_parser` | `route` |
+
+`await` is the simple path for the common case. `route`/`transition` is the powerful path when you need multi-channel select.
+
+#### State Body Control Flow
+
+State bodies support three early-exit mechanisms:
+
+- **`return value`** — terminates the agent entirely. Sends the value to the bound result channel and `AgentComplete` on stdout, then transitions to `stop`.
+- **`-> state(args)`** — immediate transition to another state. Skips the rest of the state body. Execution of the current state stops immediately.
+- **`yield_to_transition`** — jumps from the middle of a state's instruction execution directly to the state's `transition{}` block, skipping remaining instructions. Does not exit the agent or transition to another state — it hands control to the transition block to wait for messages.
+
+```dagent
+state processing(data: Data):
+  if not data.valid:
+    -> error_state("invalid data")     # early exit: immediate transition
+
+  result = transform(data)
+  if result.needs_review:
+    yield_to_transition                  # skip to transition{} block
+
+  # more processing that is skipped if yield_to_transition was hit
+  store.run.processed += 1
+
+  transition {
+    reviews {
+      ReviewResult as r -> reviewed(r)
+    }
+  }
+```
+
 #### Concurrency Model
 
 **Terms introduced in this section:**
@@ -313,18 +395,21 @@ state fetching_with_cancel(url: str):
 |------|-----------|
 | Channel | The fundamental concurrency primitive in Dagent -- a named, typed, point-to-point, opaque conduit through which agents send and receive messages. Each channel has exactly one sender and one receiver binding. Channels are opaque: agents cannot inspect buffer contents or depth; the only observable is backpressure. A channel that loses one endpoint (agent death) is permanently closed — no rebinding |
 | stdin | Built-in channel every agent has. Carries the agent's input message. The `start` state signature defines the expected type |
-| stdout | Built-in channel every agent has. A one-way channel from the agent to its parent carrying `AgentComplete(value)` (terminal), `AgentEmit(value)` (non-terminal), and `ChildError` (terminal). All stdout messages flow to the parent's `children` channel, tagged with the child's ref |
-| children | Built-in runtime-managed multiplexer. Aggregates stdout channels of all direct child agents into a single receive-side stream, tagged with child's ref. The only fan-in mechanism in Dagent |
+| stdout | Built-in channel every agent has. A one-way channel from the agent to its parent carrying lifecycle signals only: `AgentComplete(ref)` (terminal), `AgentEmit(ref, value)` (non-terminal), and `ChildError` (terminal). Result values are sent to the result channel bound at spawn time. All stdout messages flow to the parent's `children` channel, tagged with the child's ref |
+| children | Built-in runtime-managed multiplexer. Aggregates stdout channels of all direct child agents into a single receive-side stream, tagged with child's ref. Carries only lifecycle signals — no result values. The only fan-in mechanism in Dagent |
 | Bind | The explicit act of registering an agent's relationship to a channel with directionality and allowed record types: `bind send`, `bind receive`, or `bind send_receive`. Runtime validates message types at send time |
 | EOC | End Of Channel — built-in record delivered on a channel after it is closed and its buffer is drained. Matchable in `transition{}` blocks |
 | ChildError | Built-in record delivered on an agent's stdout when it errors. Contains: `agent_id` (ref), `agent_type` (type), `spawn_params`, `state`, `state_params`, `error`, `store` (read-only snapshot at time of death) |
 | on_child_error | Agent-level default error policy for unhandled `ChildError` records. Options: `propagate` (default), `defer`, or a state name |
-| Prompt Block | A section within a Dagent program for asynchronous LLM invocation. Two mechanisms: (1) **`prompt_state`** — blocking, with `transition` for state transitions; (2) **inline prompt** — non-blocking, with `route` for channel routing or terminal `transition` when it is the sole async source. The compiler manages reply channels in both cases |
-| prompt_ref | An opaque handle to an in-flight inline prompt request. Returned by inline `prompt(...)` calls. Can be cancelled with `kill(prompt_ref)`. `prompt_state` does not expose a `prompt_ref` — its prompt cannot be cancelled |
-| prompt_state | Alternative state syntax for the single-prompt-and-wait pattern. The terminal block is `transition` (not `route`). The compiler creates an anonymous reply channel and wires prompt outcomes. No streaming support |
+| Prompt Block | A section within a Dagent program for asynchronous LLM invocation. Uses `route` blocks for channel routing (non-blocking, multi-channel) or terminal `transition` blocks when the prompt is the sole async source in the state (blocking, single-source). The `await` keyword provides the simplest path for single-source operations. The compiler manages reply channels in all cases |
+| prompt_ref | An opaque handle to an in-flight prompt request. Returned by `prompt(...)` calls. Can be cancelled with `cancel(prompt_ref)`. When using `await prompt(...)`, the prompt_ref is not exposed — use a `route`/`transition` form if cancellation is needed |
 | Prompt Context | An opaque value representing accumulated conversation history. Created via `prompt_context_new()`, passed via `prompt(ctx=...)`. The agent manages the lifecycle explicitly |
 | PromptChunk | Built-in record for streaming prompts. Contains a partial content fragment and `prompt_id`. Only available via inline prompts with `stream_parser` |
-| stream_parser | A pure `fn` value that transforms raw text stream into semantic chunks. Runs in the LLM Gateway. Only available on inline prompts |
+| stream_parser | A pure `fn` value that transforms raw text stream into semantic chunks. Runs in the agent's execution context (not the gateway). Only available on prompt blocks with `route` handlers |
+| WrapUp | Built-in record sent on an agent's stdin to request cooperative termination. The agent must handle it in a `transition{}` block. If unhandled after a grace period, the runtime force-terminates (this is a bug) |
+| await | Keyword that suspends a state's execution until an asynchronous operation completes, then resumes. Works with inline prompts, background `@python def`, dtools, and `prompt_context_compact`. Desugars to an ephemeral channel + wait |
+| yield_to_transition | Keyword that jumps from the middle of a state's instruction execution to the state's `transition{}` block, skipping remaining instructions |
+| first | Keyword in `transition{}` patterns that restricts matching to the oldest (head) message in a channel's buffer, preserving FIFO ordering |
 
 **Foundation layer: Channels and Events**
 
@@ -333,14 +418,14 @@ All concurrency in Dagent is built on channels -- named, typed conduits through 
 **Channel fundamentals**:
 
 - **Typed, buffered, FIFO**: Each channel carries messages of a specific record type. Buffer size is configurable per channel (default: 16). Sending to a full buffer suspends the sender (backpressure). Channels can be closed — sending to a closed channel is a `ChannelClosed` error; receiving from a closed channel drains the buffer then delivers `EOC`.
-- **Immutable references, no copying**: Records sent through channels are immutable. The channel passes a reference, not a defensive copy.
+- **Deep copy for channel sends**: Records sent through channels are deep-copied. The sent record is logically independent — mutations by either side do not affect the other.
 - **Point-to-point**: Each channel has exactly one sender and exactly one receiver. A second binding of the same direction is a runtime error.
 - **Name and description**: Every channel is created with a name and a description (used in debugging, Studio visualization, error messages).
 - **Lifetime**: A channel is alive as long as any agent holds a reference to it. When all references are released, the channel is garbage collected.
 
 **Channel creation syntax**:
 
-User-declared channels can only be created in an agent's `start` state. Two forms:
+User-declared channels can be created in any state. Channels created in a state are scoped to that state's lifetime (see **Channel creation** under State machine structure). Two forms:
 
 ```dagent
 # Naked declaration — channel is available by its name
@@ -404,10 +489,10 @@ Channels are opaque conduits. An agent cannot inspect a channel's buffer content
 | Channel | Direction | Purpose |
 |---------|-----------|---------|
 | **stdin** | parent -> agent | Carries the agent's input message. The `start` state signature defines the expected type |
-| **stdout** | agent -> parent | One-way output: `AgentComplete(value)` (terminal), `AgentEmit(value)` (non-terminal), `ChildError` (terminal). All flow to parent's `children` channel, tagged with child's ref |
-| **children** | direct children -> agent | Runtime-managed multiplexer. Not a regular point-to-point channel. The only fan-in mechanism in Dagent. Fan-out collection bookkeeping (counting pending, accumulating results) belongs in orchestration agents — not in `children` itself — because channels and messages are typed, and auto-dispatching on `children` would require runtime introspection that breaks the type model |
+| **stdout** | agent -> parent | Lifecycle signals only: `AgentComplete(ref)` (terminal), `AgentEmit(ref, value)` (non-terminal), `ChildError` (terminal). Result values are delivered via the result channel bound at spawn time. All stdout messages flow to parent's `children` channel, tagged with child's ref |
+| **children** | direct children -> agent | Runtime-managed multiplexer. Not a regular point-to-point channel. Carries lifecycle signals only — no result values. The only fan-in mechanism in Dagent. Fan-out collection bookkeeping belongs in orchestration agents — not in `children` itself |
 
-Agent signatures desugar to stdin/stdout:
+Agent signatures desugar to stdin/stdout + result channel:
 
 ```dagent
 # What you write:
@@ -418,9 +503,33 @@ agent researcher() -> ResearchResult:
 
 # What it means at the channel level:
 # - stdin carries a str (the topic)
-# - stdout carries a ResearchResult (or ChildError on failure)
-# - `return result` sends AgentComplete(result) on stdout, transitions to stop
+# - `return result` sends the ResearchResult to the result channel bound at spawn,
+#   then sends AgentComplete on stdout, transitions to stop
+# - If no result channel is bound, the value is discarded (fire-and-forget)
 ```
+
+**Spawn with result channel binding**:
+
+```dagent
+state researching(query, plan):
+  channel(findings, "Research findings")
+  bind receive findings: [Finding]
+
+  for sub in plan.subtopics:
+    spawn researcher(sub), result -> findings
+
+  transition {
+    findings {
+      Finding as f -> collecting(f)
+    },
+    children {
+      AgentComplete -> ...,
+      ChildError as e -> handle_error(e)
+    }
+  }
+```
+
+`spawn agent_spec, result -> channel` binds the child's result output to the specified channel. The channel must be typed to accept the agent's return type.
 
 **Error propagation via stdout and children**:
 
@@ -445,7 +554,7 @@ record ChildError:
 
 record AgentComplete:
   ref: ref
-  value: any
+  # no value field — result values are sent to the result channel bound at spawn
 
 record AgentEmit:
   ref: ref
@@ -474,7 +583,7 @@ record StallWarning:
 | Policy | Behavior |
 |--------|----------|
 | **`propagate`** (default) | Terminate the agent, deliver `ChildError` on own stdout. Cascades up until handled or root terminates |
-| **`defer`** | Keep buffered on `children`. A subsequent state can handle it |
+| **`defer`** | Keep buffered on `children` in FIFO order. Deferred errors are consumed sequentially — each subsequent state that matches `ChildError` in its `transition{}` block processes the oldest deferred error first. If the agent reaches `stop` with unhandled deferred errors, they propagate via the normal error system |
 | **state name** | Transition to the named error-handling state |
 
 Per-state overrides via explicit `ChildError` matching in `transition{}`:
@@ -483,8 +592,10 @@ Per-state overrides via explicit `ChildError` matching in `transition{}`:
   state collecting(r: Result):
     store.run.results.append(r)
     transition {
+      results_ch {
+        Result as r -> collecting(r)
+      },
       children {
-        Result as r -> collecting(r),
         ChildError as e -> recovering(e)
       }
     }
@@ -494,7 +605,7 @@ Per-state overrides via explicit `ChildError` matching in `transition{}`:
 
 Agent failures on a single machine are predominantly deterministic — bugs, unhandled exceptions. The recovery model is **propagation with context enrichment**, not retry:
 
-1. **Expression-level failures** caught by `try/recover` at the call site. `try/recover` does not apply to async operations (prompts, background `@python def`) — these deliver errors via `route` handlers or `transition` blocks, with unhandled errors propagating via the normal error system.
+1. **Expression-level failures** caught by `try/recover` at the call site. With `await`, `try/recover` also handles async operations (prompts, background `@python def`). For multi-channel select patterns, errors are delivered via `route` handlers or `transition` blocks, with unhandled errors propagating via the normal error system.
 
 2. **Agent-level failures** propagate upward via `ChildError`. Each parent can enrich the error with its own context before re-propagating.
 
@@ -552,10 +663,36 @@ transition {
 }
 ```
 
-- All patterns across all channel blocks are checked in declaration order — the first match wins. A channel can appear multiple times with different patterns; precedence is per-pattern, not per-channel
-- Only the message that matched the pattern is consumed from the channel buffer. Other buffered messages on all channels remain untouched
-- `return value` sends `AgentComplete(value)` on stdout and transitions to `stop`
+- `return value` sends the result to the bound result channel and `AgentComplete` on stdout, then transitions to `stop`
 - `timeout(seconds)` fires when no channel message matches within the duration
+
+**Transition block evaluation algorithm**:
+
+When a state's instructions complete and execution reaches the `transition{}` block, the runtime evaluates as follows:
+
+1. **Scan buffered messages oldest-first across all listed channels.** For each buffered message (in global arrival order), check all patterns in declaration order. First match wins — that message is consumed, the transition fires.
+2. **If no buffered message matches any pattern**, the runtime **waits** for new messages. Each new arrival is checked against all patterns immediately.
+3. **Only the consumed message is removed.** All other buffered messages on all channels remain untouched.
+4. **`default`** fires when no buffered message matches any pattern — whether buffers contain non-matching messages or are empty. `default` is an immediate fallback: "nothing matches right now, don't wait."
+5. **Atomicity**: The evaluation is single-threaded (asyncio). No race between checking and consuming — the event loop processes one transition evaluation at a time.
+
+**Head-only matching with `first`**:
+
+By default, the runtime scans the entire buffer for a matching message (any-match mode). When FIFO ordering must be preserved, use the `first` keyword to restrict matching to the oldest message in the channel's buffer:
+
+```dagent
+transition {
+  tasks {
+    first TypeA as a -> handle_a(a),
+    first TypeB as b -> handle_b(b),
+  }
+}
+```
+
+- `first TypeA as a` — only matches if the **oldest** message in `tasks` is a `TypeA`. If the head is a `TypeB`, the `TypeA` pattern does NOT match (even if a `TypeA` exists deeper in the buffer).
+- This preserves message ordering: if the head message needs a different state to process it, the agent transitions to that state rather than skipping ahead.
+- Without `first`, the runtime scans the full buffer — useful when message order doesn't matter (e.g., collecting results from independent workers).
+- `first` and non-`first` patterns **cannot be mixed** on the same channel within one `transition{}` block — parse-time error. Either all patterns for a channel are head-only, or all are any-match.
 
 **Immediate transitions (state daisy-chaining)**:
 
@@ -584,7 +721,7 @@ transition {
 
 **Terminal `transition` on inline prompts and background defs**
 
-When the last async operation in a state (inline prompt or background `@python def`) is the sole source for the state's transition, the `route` block can be replaced with a `transition` block directly on the prompt or def. The compiler creates the anonymous reply channel internally — same as `prompt_state`, but within a regular state that has instructions before the prompt. State locals remain accessible in the transition patterns.
+When the last async operation in a state (inline prompt or background `@python def`) is the sole source for the state's transition, the `route` block can be replaced with a `transition` block directly on the prompt or def. The compiler creates the anonymous reply channel internally. State locals remain accessible in the transition patterns.
 
 ```dagent
 state analyzing(data: Data):
@@ -605,10 +742,12 @@ state analyzing(data: Data):
 2. The prompt/def with `transition` must be the last instruction in the state body — it is terminal.
 3. No state-level `transition` block is allowed alongside a prompt/def `transition` — the prompt's `transition` IS the state's terminal block.
 
-**When to use `transition` vs. `route` on a prompt/def:**
+**When to use `await` vs. `transition` vs. `route` on a prompt/def:**
 
 | Situation | Use |
 |---|---|
+| Single async operation, wait for result, continue in same state | `await` (simplest) |
+| Single async operation with error handling | `try/recover` + `await` |
 | Single prompt/def, result directly drives state transition | `transition` on the prompt/def |
 | Multiple concurrent prompts/defs | `route` on each, state-level `transition` |
 | Prompt/def result plus other channel sources (children, user_in, etc.) | `route` on prompt/def, state-level `transition` |
@@ -729,45 +868,15 @@ state generating(topic: str):
 | Last inline prompt / background def as sole async source | `transition` | `Pattern -> state(args)` | State transition (terminal) |
 | Inline prompt / background def with multiple async sources | `route` | `Pattern [: Record{...}] -> channel` | Channel routing |
 | Spawn (ephemeral orchestrator) | `route` | `Pattern [: Record{...}] -> channel` | Channel routing |
-| `prompt_state` | `transition` | `Pattern -> state(args)` | State transition |
-
----
-
-**`prompt_state`: blocking prompt state**
-
-`prompt_state` is an alternative state syntax for a state that sends a single prompt and waits for the result. The terminal block is `transition` (not `route`).
-
-```dagent
-prompt_state diagnosing(msg: CustomerMessage):
-  name: "diagnose"
-  ctx: store.run.llm_ctx
-  system: You are a diagnostic assistant.
-  user: The customer said: {msg.text}
-  output: AgentResponse
-  transition {
-    AgentResponse as response, ctx -> acting(response, ctx),
-    PromptError as e -> handle_error(e)
-  }
-```
-
-The compiler desugars `prompt_state` into a regular state with an anonymous reply channel. In the `transition` block, the pattern `OutputType as result, ctx` captures both the typed result and the updated `PromptContext` — `ctx` is bound to `result.context` by convention, and the compiler validates this binding.
-
-**When to use `prompt_state` vs. inline prompt:**
-
-| Use case | Construct |
-|---|---|
-| Single prompt, wait for result, transition | `prompt_state` |
-| Multiple concurrent prompts | Inline prompts with `route` |
-| Streaming with `stream_parser` | Inline prompt with `route` |
-| Prompt alongside other channel operations | Inline prompt with `route` |
-
 ---
 
 **State machine structure**:
 
-Every agent has a state machine. The first state is always `start`. **Channel creation is restricted to the `start` state.** No state can transition back to `start`. Subsequent states operate within the topology established at start.
+Every agent has a state machine. The first state is always `start`. No state can transition back to `start`.
 
-**Rationale for static channel topology**: Dynamic channel creation would break the `transition{}` blocks of the agent's state machine — transition blocks declare which channels they listen on, and adding new channels mid-execution would require rewriting those blocks. Agents that need dynamic worker groups or adaptive topologies should delegate to orchestration agents (`map_reduce`, `fan_out`, etc.), which establish their own internal channel topology in their own `start` state.
+**Channel creation**: Channels can be created in any state. A channel created in a state is scoped to that state's lifetime — it is available in the creating state and any state reachable from it, but is closed when the agent transitions to a state that is not a descendant of the creating state. A `transition{}` block can only reference channels that are in scope (created in the current state or any ancestor state in the current execution path). This is statically checkable by the compiler.
+
+Channels created in `start` are available for the agent's entire lifetime. Channels created in later states enable dynamic topologies (e.g., creating per-worker channels after analyzing input) without requiring delegation to orchestration agents.
 
 ```dagent
 agent main() -> FinalResult:
@@ -780,10 +889,10 @@ agent main() -> FinalResult:
     bind receive results: [Result]
 
     for i in range(input.num_workers):
-      spawn worker(results)
+      spawn worker(), result -> results
 
     transition {
-      children {
+      results {
         Result as r -> processing(r)
       }
     }
@@ -793,7 +902,7 @@ agent main() -> FinalResult:
     if len(store.run.accumulated) >= store.run.target:
       return summarize(store.run.accumulated)
     transition {
-      children {
+      results {
         Result as r -> processing(r)
       }
     }
@@ -854,16 +963,56 @@ agent task_router(
     bind receive results: [Result]
 
     for t in tasks:
-      spawn worker(task=t, results=results)
+      spawn worker(task=t), result -> results
 
     transition {
+      results {
+        Result as r -> collecting(r)
+      },
       children {
-        list[Result] as results -> done(results)
+        ChildError as e -> handle_error(e)
       }
     }
 ```
 
 Re-binding already-bound parameters is a runtime error.
+
+**AgentSpec interfaces and generic types**:
+
+Orchestrator agents need two things from an `AgentSpec`:
+1. **Return type** — to create correctly typed result channels.
+2. **Channel interface** — to know which named channels a sub-agent expects (input channels, output channels) so the orchestrator can wire its internal topology.
+
+`AgentSpec` interfaces declare named channels with their directions and generic types:
+
+```dagent
+# Channel names are concrete (part of the interface contract)
+# Channel types are generic (parameterized by T, R)
+agent map_reduce[T, R](
+  items: list[T],
+  worker: AgentSpec(tasks: read channel[T], results: write channel[R]),
+  reducer: fn(list[R]) -> R
+) -> R:
+  state start(items, worker, reducer):
+    channel(tasks, "Task queue")
+    channel(results, "Worker results")
+    bind send tasks: [T]
+    bind receive results: [R]
+
+    for item in items:
+      spawn worker(tasks=tasks, results=results)
+      item -> tasks
+
+    # ... collect results, reduce, return
+```
+
+Key design points:
+- `AgentSpec(tasks: read channel[T], results: write channel[R])` declares the interface: the agent must have a `tasks` input channel and a `results` output channel.
+- Channel **names** are concrete (part of the interface contract). Channel **types** are generic (parameterized by `T`, `R`).
+- The orchestrator binds the spec's declared channels to its own channels at spawn time.
+- This allows orchestrators to wire arbitrary sub-agent topologies without knowing concrete types.
+
+**Note**: Full generic type system and interface design is deferred to a dedicated feature design. The HLD establishes the need, the concepts, and the intended syntax direction.
 
 **Time and external events**:
 
@@ -888,24 +1037,30 @@ bind receive incoming: [SlackMessage]
 
 **Termination model**:
 
-- **Natural completion**: `return value` sends `AgentComplete(value)` on stdout, transitions to `stop`.
+- **Natural completion**: `return value` sends the value to the bound result channel and `AgentComplete` on stdout, transitions to `stop`.
 - **Message-driven termination**: A shutdown message triggers a terminal state.
-- **Explicit kill**: `kill(agent_ref)` sends Kill on stdin. Grace period, then hard-kill.
-- **Cascade shutdown**: Parent termination sends Kill to all children.
+- **Cooperative wrap-up**: `wrap_up(agent_ref)` sends a `WrapUp` record on the target agent's stdin. The agent must handle `WrapUp` in a `transition{}` block. If the agent does not terminate within the grace period after receiving `WrapUp`, the runtime logs an error (this is a bug in the agent) and force-terminates. There is no `kill()` for agents — hanging agents are bugs to fix, not ignore.
+- **Cascade shutdown**: Parent termination sends `WrapUp` to all children. Children handle it or get force-terminated after grace period.
+- **Prompt cancellation**: `cancel(prompt_ref)` cancels an in-flight prompt request and delivers `PromptCancelled` on the prompt's reply channel. This is separate from agent lifecycle.
 - **Error propagation**: Unhandled exception terminates agent, sends `ChildError` on stdout.
 - **Timeout**: Configurable per-agent or globally.
 
+```dagent
+record WrapUp:
+  reason: str = ""   # optional reason for the wrap-up request
+```
+
 ```toml
-[runtime]
+[tool.dagent.runtime]
 default_agent_timeout = 300
 shutdown_grace_period = 10
 
-[runtime.monitoring]
+[tool.dagent.runtime.monitoring]
 enabled = true
 metrics_interval = 5
 stall_warning_threshold = 30
 
-[runtime.limits]
+[tool.dagent.runtime.limits]
 max_concurrent_agents = 100
 max_channel_buffer_total_mb = 256
 max_store_size_mb = 64
@@ -969,7 +1124,7 @@ The following examples explore Dagent syntax through four scenarios of increasin
 
 #### Example 1: Code Reviewer (simple, single agent)
 
-A single run-to-completion agent. Takes a diff, produces a structured review. Demonstrates: records with semantic comments, inline enum, `@python def`, `prompt_state` with `transition` block, `PromptError` handling.
+A single run-to-completion agent. Takes a diff, produces a structured review. Demonstrates: records with semantic comments, inline enum, `@python def`, prompt block with terminal `transition`, `PromptError` handling.
 
 ```dagent
 # code_reviewer.dg
@@ -1004,17 +1159,17 @@ agent code_reviewer(repo: str, branch: str) -> Review:
     diff = dtools.git_diff(branch)
     -> analyze(diff)
 
-  prompt_state analyze(diff: Diff):
-    name: "analyze_diff"
-    system: You are an expert code reviewer.
-    user:
-      Review this code diff. Identify concerns, suggest improvements,
-      and provide a verdict.
+  state analyze(diff: Diff):
+    prompt(name="analyze_diff"):
+      system: You are an expert code reviewer.
+      user:
+        Review this code diff. Identify concerns, suggest improvements,
+        and provide a verdict.
 
-      {diff}
-    output: Review
-    transition {
-      Review as review -> done(review),
+        {diff}
+      output: Review
+      transition {
+        Review as review -> done(review),
       PromptError as e -> done(Review(
         summary: "Review failed.",
         concerns: [],
@@ -1031,7 +1186,7 @@ agent code_reviewer(repo: str, branch: str) -> Review:
 
 #### Example 2: Research Team (fan-out, iterative refinement)
 
-A top-level orchestrator that plans research, fans out to specialist sub-agents, iterates when confidence is low, runs a group debate, and synthesizes a final report. Demonstrates: imports, `spawn` + `transition{}` for sub-agent orchestration, `store.run`-based bookkeeping for fan-out collection, state machine with loops, standalone enum.
+A top-level orchestrator that plans research, fans out to specialist sub-agents, iterates when confidence is low, runs a group debate, and synthesizes a final report. Demonstrates: imports, `spawn` + `transition{}` for sub-agent orchestration, `store.run`-based bookkeeping for fan-out collection, state machine with loops, standalone enum, prompt blocks with terminal `transition`.
 
 **Orchestrator:**
 
@@ -1096,36 +1251,44 @@ agent research_team(query: ResearchQuery) -> FinalReport:
       round1: list[DebateMessage] = []
       round2: list[DebateMessage] = []
 
-  prompt_state start(query: ResearchQuery):
-    name: "create_plan"
-    system: You are a research planning specialist.
-    user:
-      Create a research plan for this topic. Break it into subtopics,
-      each with a specialist type and specific questions.
-      Depth: {query.depth}
+  state start(query: ResearchQuery):
+    channel(findings_ch, "Research findings from sub-agents")
+    bind receive findings_ch: [Finding]
+    channel(debate_ch, "Debate messages from debaters")
+    bind receive debate_ch: [DebateMessage]
+    channel(report_ch, "Final report from synthesizer")
+    bind receive report_ch: [FinalReport]
+    -> planning(query)
 
-      Topic: {query.topic}
-      Constraints: {query.constraints}
-    output: ResearchPlan
+  state planning(query: ResearchQuery):
+    prompt(name="create_plan"):
+      system: You are a research planning specialist.
+      user:
+        Create a research plan for this topic. Break it into subtopics,
+        each with a specialist type and specific questions.
+        Depth: {query.depth}
 
-    transition {
-      ResearchPlan as plan -> researching(query, plan),
-      PromptError as e -> done(query, FinalReport(
-        title: "Planning failed",
-        executive_summary: e.message,
-        sections: [],
-        confidence: 0.0,
-        open_questions: []
-      ))
-    }
+        Topic: {query.topic}
+        Constraints: {query.constraints}
+      output: ResearchPlan
+      transition {
+        ResearchPlan as plan -> researching(query, plan),
+        PromptError as e -> done(query, FinalReport(
+          title: "Planning failed",
+          executive_summary: e.message,
+          sections: [],
+          confidence: 0.0,
+          open_questions: []
+        ))
+      }
 
   state researching(query: ResearchQuery, plan: ResearchPlan):
     store.run.pending = len(plan.subtopics)
     store.run.findings = []
     for sub in plan.subtopics:
-      spawn researcher(sub)
+      spawn researcher(sub), result -> findings_ch
     transition {
-      children {
+      findings_ch {
         Finding as f -> collecting_research(query, f)
       }
     }
@@ -1136,35 +1299,34 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     if store.run.pending == 0:
       -> evaluating(query, store.run.findings)
     transition {
-      children {
+      findings_ch {
         Finding as f -> collecting_research(query, f)
       }
     }
 
-  prompt_state evaluating(query: ResearchQuery, results: list[Finding]):
-    name: "refine_subtopics"
-    system: You are a research planning specialist.
-    user:
-      These subtopics had low confidence. Generate targeted
-      follow-up subtopics.
+  state evaluating(query: ResearchQuery, results: list[Finding]):
+    prompt(name="refine_subtopics"):
+      system: You are a research planning specialist.
+      user:
+        These subtopics had low confidence. Generate targeted
+        follow-up subtopics.
 
-      Low confidence findings: {[r for r in results if r.confidence < 0.5]}
-    output: list[Subtopic]
-
-    transition {
-      list[Subtopic] as subtopics if subtopics and store.run.iteration < store.run.max_iterations -> refining(query, results, subtopics),
-      list[Subtopic] -> debating_start(query, results),
-      PromptError -> debating_start(query, results)
-    }
+        Low confidence findings: {[r for r in results if r.confidence < 0.5]}
+      output: list[Subtopic]
+      transition {
+        list[Subtopic] as subtopics if subtopics and store.run.iteration < store.run.max_iterations -> refining(query, results, subtopics),
+        list[Subtopic] -> debating_start(query, results),
+        PromptError -> debating_start(query, results)
+      }
 
   state refining(query: ResearchQuery, prior_results: list[Finding], subtopics: list[Subtopic]):
     store.run.iteration += 1
     store.run.pending = len(subtopics)
     store.run.new_findings = []
     for sub in subtopics:
-      spawn researcher(sub)
+      spawn researcher(sub), result -> findings_ch
     transition {
-      children {
+      findings_ch {
         Finding as f -> collecting_refinement(query, prior_results, f)
       }
     }
@@ -1175,7 +1337,7 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     if store.run.pending == 0:
       -> evaluating(query, prior_results + store.run.new_findings)
     transition {
-      children {
+      findings_ch {
         Finding as f -> collecting_refinement(query, prior_results, f)
       }
     }
@@ -1184,9 +1346,9 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     store.run.debate_pending = 3
     store.run.round1 = []
     for role in ["advocate", "critic", "synthesizer"]:
-      spawn debater(role, query.topic, results)
+      spawn debater(role, query.topic, results), result -> debate_ch
     transition {
-      children {
+      debate_ch {
         DebateMessage as m -> collecting_round1(query, results, m)
       }
     }
@@ -1197,7 +1359,7 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     if store.run.debate_pending == 0:
       -> debating_round2(query, results, store.run.round1)
     transition {
-      children {
+      debate_ch {
         DebateMessage as m -> collecting_round1(query, results, m)
       }
     }
@@ -1206,9 +1368,9 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     store.run.debate_pending = 3
     store.run.round2 = []
     for role in ["advocate", "critic", "synthesizer"]:
-      spawn debater(role, query.topic, results, round1)
+      spawn debater(role, query.topic, results, round1), result -> debate_ch
     transition {
-      children {
+      debate_ch {
         DebateMessage as m -> collecting_round2(query, results, round1, m)
       }
     }
@@ -1219,15 +1381,15 @@ agent research_team(query: ResearchQuery) -> FinalReport:
     if store.run.debate_pending == 0:
       -> synthesizing(query, results, round1 + store.run.round2)
     transition {
-      children {
+      debate_ch {
         DebateMessage as m -> collecting_round2(query, results, round1, m)
       }
     }
 
   state synthesizing(query: ResearchQuery, results: list[Finding], debate: list[DebateMessage]):
-    spawn synthesizer(query, results, debate)
+    spawn synthesizer(query, results, debate), result -> report_ch
     transition {
-      children {
+      report_ch {
         FinalReport as report -> done(query, report)
       }
     }
@@ -1252,27 +1414,26 @@ agent researcher(subtopic: Subtopic) -> Finding:
     results = dtools.web_search(subtopic.name)
     -> analyze(subtopic, results)
 
-  prompt_state analyze(subtopic: Subtopic, results: list):
-    name: "research"
-    system: You are a thorough research analyst.
-    user:
-      Research this subtopic thoroughly. Answer the questions.
-      Assess confidence in each claim.
+  state analyze(subtopic: Subtopic, results: list):
+    prompt(name="research"):
+      system: You are a thorough research analyst.
+      user:
+        Research this subtopic thoroughly. Answer the questions.
+        Assess confidence in each claim.
 
-      Subtopic: {subtopic.name}
-      Questions: {subtopic.questions}
-      Search results: {results}
-    output: Finding
-
-    transition {
-      Finding as f -> done(f),
-      PromptError as e -> done(Finding(
-        subtopic: subtopic.name,
-        claims: [],
-        confidence: 0.0,
-        sources_needed: []
-      ))
-    }
+        Subtopic: {subtopic.name}
+        Questions: {subtopic.questions}
+        Search results: {results}
+      output: Finding
+      transition {
+        Finding as f -> done(f),
+        PromptError as e -> done(Finding(
+          subtopic: subtopic.name,
+          claims: [],
+          confidence: 0.0,
+          sources_needed: []
+        ))
+      }
 
   state done(finding: Finding):
     return finding
@@ -1290,22 +1451,21 @@ record DebateMessage:
   position: enum(support, challenge, synthesize)
 
 agent debater(role: str, topic: str, findings: list[Finding], prior_debate: list[DebateMessage] = []) -> DebateMessage:
-  prompt_state start(role: str, topic: str, findings: list[Finding], prior_debate: list[DebateMessage]):
-    name: "debate"
-    system: You are a {role} in a research debate. Be rigorous and evidence-based.
-    user:
-      Debate this topic: {topic}
-      Review findings. Support, challenge, or synthesize.
-      Reference specific claims.
+  state start(role: str, topic: str, findings: list[Finding], prior_debate: list[DebateMessage]):
+    prompt(name="debate"):
+      system: You are a {role} in a research debate. Be rigorous and evidence-based.
+      user:
+        Debate this topic: {topic}
+        Review findings. Support, challenge, or synthesize.
+        Reference specific claims.
 
-      Findings: {findings}
-      Prior debate: {prior_debate}
-    output: DebateMessage
-
-    transition {
-      DebateMessage as m -> done(m),
-      PromptError as e -> done(DebateMessage(
-        author: role,
+        Findings: {findings}
+        Prior debate: {prior_debate}
+      output: DebateMessage
+      transition {
+        DebateMessage as m -> done(m),
+        PromptError as e -> done(DebateMessage(
+          author: role,
         content: "Debate contribution failed.",
         references: [],
         position: synthesize
@@ -1322,30 +1482,29 @@ agent debater(role: str, topic: str, findings: list[Finding], prior_debate: list
 # agents/synthesizer.dg
 
 agent synthesizer(query: ResearchQuery, findings: list[Finding], debate: list[DebateMessage]) -> FinalReport:
-  prompt_state start(query: ResearchQuery, findings: list[Finding], debate: list[DebateMessage]):
-    name: "synthesize"
-    system: You are a research synthesis expert.
-    user:
-      Synthesize all findings and debate into a final report.
-      Assess overall confidence. List open questions.
+  state start(query: ResearchQuery, findings: list[Finding], debate: list[DebateMessage]):
+    prompt(name="synthesize"):
+      system: You are a research synthesis expert.
+      user:
+        Synthesize all findings and debate into a final report.
+        Assess overall confidence. List open questions.
 
-      Topic: {query.topic}
-      Depth: {query.depth}
-      Constraints: {query.constraints}
-      Findings: {findings}
-      Debate: {debate}
-    output: FinalReport
-
-    transition {
-      FinalReport as report -> done(report),
-      PromptError as e -> done(FinalReport(
-        title: "Synthesis failed",
-        executive_summary: e.message,
-        sections: [],
-        confidence: 0.0,
-        open_questions: []
-      ))
-    }
+        Topic: {query.topic}
+        Depth: {query.depth}
+        Constraints: {query.constraints}
+        Findings: {findings}
+        Debate: {debate}
+      output: FinalReport
+      transition {
+        FinalReport as report -> done(report),
+        PromptError as e -> done(FinalReport(
+          title: "Synthesis failed",
+          executive_summary: e.message,
+          sections: [],
+          confidence: 0.0,
+          open_questions: []
+        ))
+      }
 
   state done(report: FinalReport):
     return report
@@ -1355,7 +1514,7 @@ agent synthesizer(query: ResearchQuery, findings: list[Finding], debate: list[De
 
 #### Example 3: Customer Support Bot (state machine, channels, prompt context, escalation)
 
-A stateful support agent that handles a customer conversation across multiple turns. Demonstrates: standalone enums, `store:` dictionary, `prompt_context_new()` for multi-turn LLM memory, state machine with message-driven transitions, `->` channel sends, `bind`, `match` expressions, MainAgent pattern, `prompt_state` for single-prompt states.
+A stateful support agent that handles a customer conversation across multiple turns. Demonstrates: standalone enums, `store:` dictionary, `prompt_context_new()` for multi-turn LLM memory, state machine with message-driven transitions, `->` channel sends, `bind`, `match` expressions, MainAgent pattern, prompt blocks with terminal `transition`.
 
 ```dagent
 # support_bot.dg
@@ -1443,18 +1602,17 @@ agent main(customer_input: read channel, agent_output: write channel,
       timeout(300) -> escalating
     }
 
-  prompt_state diagnosing(msg: CustomerMessage):
-    name: "diagnose_issue"
-    ctx: store.run.support_llm
-    user:
-      The customer said: {msg.text}
-      Knowledge base results: {support_kb.search(msg.text, limit=5)}
-      Diagnose the issue. Determine if solved or need more info.
-    output: AgentResponse
-    transition {
-      AgentResponse as diagnosis, ctx -> diagnosed(msg, diagnosis, ctx),
-      PromptError as e -> escalating
-    }
+  state diagnosing(msg: CustomerMessage):
+    prompt(name="diagnose_issue", ctx=store.run.support_llm):
+      user:
+        The customer said: {msg.text}
+        Knowledge base results: {support_kb.search(msg.text, limit=5)}
+        Diagnose the issue. Determine if solved or need more info.
+      output: AgentResponse
+      transition {
+        AgentResponse as diagnosis, ctx -> diagnosed(msg, diagnosis, ctx),
+        PromptError as e -> escalating
+      }
 
   state diagnosed(msg: CustomerMessage, diagnosis: AgentResponse, ctx: PromptContext):
     store.run.support_llm = ctx
@@ -1483,15 +1641,14 @@ agent main(customer_input: read channel, agent_output: write channel,
         }
       }
 
-  prompt_state solving(msg: CustomerMessage):
-    name: "provide_resolution"
-    ctx: store.run.support_llm
-    user: Provide the resolution steps and confirm with the customer.
-    output: AgentResponse
-    transition {
-      AgentResponse as resolution, ctx -> solved(resolution, ctx),
-      PromptError as e -> escalating
-    }
+  state solving(msg: CustomerMessage):
+    prompt(name="provide_resolution", ctx=store.run.support_llm):
+      user: Provide the resolution steps and confirm with the customer.
+      output: AgentResponse
+      transition {
+        AgentResponse as resolution, ctx -> solved(resolution, ctx),
+        PromptError as e -> escalating
+      }
 
   state solved(resolution: AgentResponse, ctx: PromptContext):
     store.run.support_llm = ctx
@@ -1499,17 +1656,16 @@ agent main(customer_input: read channel, agent_output: write channel,
     store.run.resolution = resolution.text
     return store.run.resolution
 
-  prompt_state escalating:
-    name: "summarize_escalation"
-    ctx: store.run.support_llm
-    user:
-      Summarize the conversation for the escalation team.
-      What was tried, why it didn't work.
-    output: EscalationRequest
-    transition {
-      EscalationRequest as summary, ctx -> escalated(summary, ctx),
-      PromptError as e -> escalation_failed
-    }
+  state escalating:
+    prompt(name="summarize_escalation", ctx=store.run.support_llm):
+      user:
+        Summarize the conversation for the escalation team.
+        What was tried, why it didn't work.
+      output: EscalationRequest
+      transition {
+        EscalationRequest as summary, ctx -> escalated(summary, ctx),
+        PromptError as e -> escalation_failed
+      }
 
   state escalated(summary: EscalationRequest, ctx: PromptContext):
     store.run.support_llm = ctx
@@ -1584,11 +1740,17 @@ agent main() -> PublishedContent:
   state start(brief: Brief):
     channel(alerts, "Performance alerts from the content monitor")
     bind receive alerts: [str]
+    channel(drafts, "Drafts from drafter sub-agent")
+    bind receive drafts: [Draft]
+    channel(reviews, "Reviews from reviewer sub-agent")
+    bind receive reviews: [ReviewResult]
 
-    spawn drafter(brief, store.run.feedback_history, label="drafter")
+    spawn drafter(brief, store.run.feedback_history, label="drafter"), result -> drafts
     transition {
-      children {
+      drafts {
         Draft as d -> reviewing(brief, d)
+      },
+      children {
         ChildError -> draft_failed(brief)
       }
     }
@@ -1603,9 +1765,9 @@ agent main() -> PublishedContent:
 
   state reviewing(brief: Brief, draft: Draft):
     store.run.current_draft = draft
-    spawn reviewer(store.run.current_draft, brief, label="reviewer")
+    spawn reviewer(store.run.current_draft, brief, label="reviewer"), result -> reviews
     transition {
-      children {
+      reviews {
         ReviewResult as review -> reviewed(brief, review)
       }
     }
@@ -1654,21 +1816,21 @@ agent main() -> PublishedContent:
   state revising(brief: Brief, feedback: list[str]):
     store.run.feedback_history.append(feedback)
     store.run.revision += 1
-    spawn drafter(brief, store.run.feedback_history)
+    spawn drafter(brief, store.run.feedback_history), result -> drafts
     transition {
-      children {
+      drafts {
         Draft as d -> reviewing(brief, d)
       }
     }
 
   state monitoring(brief: Brief, alert: str):
-    alert -> stdout
+    dtools.user_print(alert)
     transition {
       alerts {
         str as alert -> monitoring(brief, alert)
       },
       children {
-        AgentComplete as c -> done(brief)
+        AgentComplete -> done(brief)
       }
     }
 
@@ -1684,27 +1846,26 @@ agent main() -> PublishedContent:
 import Brief, Draft, ReviewResult from ../content_pipeline.dg
 
 agent main() -> Draft:
-  prompt_state start(brief: Brief, prior_feedback: list[str]):
-    name: "draft"
-    system:
-      You are a professional content writer.
-      Audience: {brief.audience}
-      Tone: {brief.tone}
-    user:
-      Write an article on this topic.
-      Topic: {brief.topic}
-      Word limit: {brief.max_words}
-      Prior feedback to address: {prior_feedback}
-    output: Draft
-
-    transition {
-      Draft as d -> done(d),
-      PromptError as e -> done(Draft(
-        title: "Draft failed",
-        body: "",
-        word_count: 0
-      ))
-    }
+  state start(brief: Brief, prior_feedback: list[str]):
+    prompt(name="draft"):
+      system:
+        You are a professional content writer.
+        Audience: {brief.audience}
+        Tone: {brief.tone}
+      user:
+        Write an article on this topic.
+        Topic: {brief.topic}
+        Word limit: {brief.max_words}
+        Prior feedback to address: {prior_feedback}
+      output: Draft
+      transition {
+        Draft as d -> done(d),
+        PromptError as e -> done(Draft(
+          title: "Draft failed",
+          body: "",
+          word_count: 0
+        ))
+      }
 
   state done(draft: Draft):
     return draft
@@ -1716,30 +1877,29 @@ agent main() -> Draft:
 # agents/reviewer.dg
 
 agent main() -> ReviewResult:
-  prompt_state start(draft: Draft, brief: Brief):
-    name: "review_draft"
-    system: You are a professional content editor.
-    user:
-      Review this article draft against the brief.
-      Assess quality. Provide specific feedback and note strengths.
+  state start(draft: Draft, brief: Brief):
+    prompt(name="review_draft"):
+      system: You are a professional content editor.
+      user:
+        Review this article draft against the brief.
+        Assess quality. Provide specific feedback and note strengths.
 
-      Brief topic: {brief.topic}
-      Target audience: {brief.audience}
-      Desired tone: {brief.tone}
-      Word limit: {brief.max_words}
+        Brief topic: {brief.topic}
+        Target audience: {brief.audience}
+        Desired tone: {brief.tone}
+        Word limit: {brief.max_words}
 
-      Draft:
-      {draft.body}
-    output: ReviewResult
-
-    transition {
-      ReviewResult as r -> done(r),
-      PromptError as e -> done(ReviewResult(
-        quality: reject,
-        feedback: ["Review failed."],
-        strengths: []
-      ))
-    }
+        Draft:
+        {draft.body}
+      output: ReviewResult
+      transition {
+        ReviewResult as r -> done(r),
+        PromptError as e -> done(ReviewResult(
+          quality: reject,
+          feedback: ["Review failed."],
+          strengths: []
+        ))
+      }
 
   state done(review: ReviewResult):
     return review
@@ -1778,7 +1938,7 @@ agent main(alerts: write channel):
         Tick -> checking
       },
       stdin {
-        Kill -> stop
+        WrapUp -> stop
       }
     }
 
@@ -1796,26 +1956,25 @@ agent main(alerts: write channel):
           Tick -> checking
         },
         stdin {
-          Kill -> stop
+          WrapUp -> stop
         }
       }
 
-  prompt_state analyzing_bounce(metrics: ContentMetrics):
-    name: "analyze_bounce"
-    system: You are a content performance analyst.
-    user:
-      This content has a high bounce rate. Analyze possible causes
-      based on the metrics.
+  state analyzing_bounce(metrics: ContentMetrics):
+    prompt(name="analyze_bounce"):
+      system: You are a content performance analyst.
+      user:
+        This content has a high bounce rate. Analyze possible causes
+        based on the metrics.
 
-      Title: {store.run.title}
-      Metrics: {metrics}
-      Check number: {store.run.checks}
-    output: str
-
-    transition {
-      str as analysis -> alerting(analysis),
-      PromptError as e -> alerting("Bounce analysis failed")
-    }
+        Title: {store.run.title}
+        Metrics: {metrics}
+        Check number: {store.run.checks}
+      output: str
+      transition {
+        str as analysis -> alerting(analysis),
+        PromptError as e -> alerting("Bounce analysis failed")
+      }
 
   state alerting(analysis: str):
     "High bounce for '{store.run.title}': {analysis}" -> alerts
@@ -1828,7 +1987,7 @@ agent main(alerts: write channel):
         Tick -> checking
       },
       stdin {
-        Kill -> stop
+        WrapUp -> stop
       }
     }
 ```
@@ -1840,18 +1999,20 @@ agent main(alerts: write channel):
 Patterns that emerged across the examples:
 
 **What works well**:
-1. `prompt` / `system:` / `user:` / `output:` is visually distinct and self-documenting. Inline prompts use `route` blocks; `prompt_state` manages reply channels automatically. Named prompts decouple test mocks from state names.
+1. `prompt` / `system:` / `user:` / `output:` is visually distinct and self-documenting. Prompt blocks use `route` blocks (multi-channel) or terminal `transition` blocks (single-source). The compiler manages reply channels automatically. Named prompts decouple test mocks from state names.
 2. Record comments are LLM output instructions — written for the model, not for human documentation.
 3. Two-step agent model: `agent_name(args)` produces `AgentSpec`, `spawn` activates it. All complex patterns are standard library agents.
 4. `record` with inline `enum()` for local use, standalone `enum` for shared use.
 5. `transition{}` blocks make it explicit which channels and message patterns each state waits on. `timeout` eliminates boilerplate. `-> state` provides immediate transitions. `default` handles unmatched messages.
 6. `dtools.*` provides common operations as a standard library. `@python def` reserved for domain-specific tools.
 7. `import` keeps orchestrators focused on coordination logic.
-8. Explicit prompt context management. The updated context flows back as part of the response record. In `prompt_state`, the `transition` block captures it directly (via `OutputType as result, ctx`); in inline prompts, the `route` block routes it.
+8. Explicit prompt context management. The updated context flows back as part of the response record. In prompt blocks with terminal `transition`, the block captures it directly (via `OutputType as result, ctx`); with `route` blocks, the context is routed to a channel.
 9. `agent ... -> Type` vs `agent ...` naturally distinguishes run-to-completion from long-lived.
-10. `try/recover` for synchronous errors. Async operations deliver errors via `route` handlers or `prompt_state` transition blocks. Unhandled errors propagate automatically.
-11. Built-in channels (stdin, stdout, children) with `on_child_error` provide uniform error propagation.
-12. `prompt_state` provides concise blocking-prompt syntax for the common case. Terminal `transition` on inline prompts provides the same ergonomics within regular states that have instructions before the prompt.
+10. `try/recover` + `await` unifies sync and async error handling. A developer switching a function from sync to background only adds `await` — the error handling stays the same.
+11. Built-in channels (stdin, stdout, children) with `on_child_error` provide uniform lifecycle and error propagation. Result values flow through explicit typed channels bound at spawn.
+12. Terminal `transition` on prompt blocks provides concise blocking-prompt syntax for the common case — a state that sends a single prompt and transitions based on the result.
+13. `await` is the simple path for single-source async operations. `route`/`transition` is the powerful path when you need multi-channel select, concurrent prompts, or streaming.
+14. `yield_to_transition` allows skipping to the `transition{}` block mid-state, enabling guard-clause patterns without restructuring the state.
 
 **Separation of concerns -- no defs inside agents**: `def` blocks are defined at the file level and cannot access channels, store, KB stores, prompts, spawn, or agent context. This means code that touches channels or stores must be inlined in each state. **Future ergonomic improvement**: A "state template" or "state mixin" mechanism could reduce this duplication without breaking the separation of concerns. Deferred to post-v1.
 
@@ -1863,15 +2024,15 @@ Patterns that emerged across the examples:
 
 **Error handling model (as shown in examples)**:
 
-1. **Expression-level failures** — `try/recover(retries=N)` wraps synchronous expressions. Does not apply to async operations.
+1. **Expression-level failures** — `try/recover(retries=N)` wraps both synchronous expressions and `await` expressions. With `await`, `try/recover` handles async errors (prompt failures, background `@python def` exceptions) using the same syntax as sync errors.
 
 2. **Agent-level failures** — `ChildError` records flow upward via `children`. Each parent can enrich before re-propagating.
 
 **Error categories**: Two distinct categories:
-1. **Infrastructure errors** — Python exceptions, runtime errors. Handled via `try/recover` or `on_child_error`.
+1. **Infrastructure errors** — Python exceptions, runtime errors. Handled via `try/recover` (sync or `await`) or `on_child_error`.
 2. **Agent semantic errors** — domain-level failures expressed as typed records. Handled by control flow (if/else, match/case, transition patterns).
 
-**Known complexity cost**: Dagent has two separate error handling mechanisms — synchronous (`try/recover`) and asynchronous (`ChildError` on `children` channel + `route` handlers + `on_child_error` policy). These are fundamentally different mental models. A developer diagnosing a failure needs to know whether the error came from a sync or async path before they can reason about it. This duality is an inherent consequence of having both synchronous `def` calls and asynchronous agent/prompt operations. The two mechanisms are unified by the principle that unhandled errors always propagate upward, but the handling syntax differs by context.
+**Unified error handling via `await`**: The `await` keyword unifies sync and async error handling under `try/recover`. A developer switching a function from sync to background only needs to add `await` — the `try/recover` wrapper stays the same. The `route`/`transition` pattern remains for multi-channel select scenarios (listening on multiple async sources simultaneously), where errors are delivered as typed records on channels. Unhandled errors always propagate upward regardless of the handling mechanism.
 
 ### Memory and Learning Model
 
@@ -1888,11 +2049,11 @@ Dagent's memory system provides three storage layers and a learning model: `stor
 
 #### 1. Agent Store (Share-Nothing Model)
 
-Dagent uses a **share-nothing** storage model. Each agent owns its data exclusively; data between agents flows via records over channels. Records passed via channels or spawn parameters are immutable and can be shared by reference without copying. Mutable state lives in store fields; shared data lives in immutable records.
+Dagent uses a **share-nothing** storage model. Each agent owns its data exclusively; data between agents flows via records over channels. Records are mutable within a single state's execution and copied at all boundaries (state transitions, channel sends, spawn parameters). The store is the mechanism for carrying mutable data across state boundaries within an agent.
 
-**Store fields are mutable; records elsewhere are immutable.** When a record is assigned to a store field, a mutable deep copy is stored. `store.run.history.append(msg)` mutates the store's copy. Records outside of stores remain immutable.
+**Store fields are mutable** and persist across state transitions within their scope. `store.run.history.append(msg)` mutates the store field directly. Store fields are the primary way to maintain mutable state across states.
 
-**Store values crossing agent boundaries**: When a `store.run.*` or `store.agent.*` value is passed to a sub-agent via `spawn` parameters or sent through a channel, the runtime produces an immutable copy. The sub-agent receives an immutable record — it cannot mutate the parent's store. This is the same immutability guarantee as any other record passed through channels or spawn.
+**Store values crossing agent boundaries**: When a `store.run.*` or `store.agent.*` value is passed to a sub-agent via `spawn` parameters or sent through a channel, the runtime deep-copies the value. The sub-agent receives a logically independent instance — mutations by either side do not affect the other.
 
 **Two scopes**:
 
@@ -1918,7 +2079,17 @@ agent main() -> Result:
       last_result_summary: str = ""
 ```
 
-**CLI**: `dagent store clear [agent-name]` erases the persistent `store.agent` for a given agent (or all agents if no name is provided). No schema migration or data admin tooling is provided — `dagent store clear` is the only management command.
+**CLI**:
+
+```bash
+dagent store list                    # List all persistent stores with schema hashes
+dagent store clear [agent-name]      # Erase persistent store.agent data
+dagent store export [agent-name]     # Export store data as JSON
+dagent store import <file.json>      # Import store data from JSON
+dagent store delete <agent-name>     # Delete a specific agent's persistent store
+```
+
+**Schema integrity**: The runtime computes a hash of the `store.agent` block's field signatures (names + types + defaults). This hash is stored alongside the persistent data. On agent startup, the runtime compares the current schema hash against the stored hash. If they differ, the agent refuses to start with a clear error message listing the schema changes. The developer must `dagent store export` (to preserve data), `dagent store clear`, and optionally `dagent store import` after manual migration of the exported JSON.
 
 **`store:` block with only `run:` fields**: When an agent has no persistent state, the `agent:` sub-scope can be omitted entirely:
 
@@ -1928,9 +2099,26 @@ agent main() -> Result:
       accumulated: list[Result] = []
 ```
 
+**Transactions for persistent store**:
+
+`store.agent.*` access requires transactions when concurrent access is possible (multiple `dagent run` processes using the same agent type).
+
+```dagent
+transaction(store.agent.ledger, store.agent.stats):
+  store.agent.ledger.total += amount
+  store.agent.stats.count += 1
+```
+
+Transaction rules:
+- Transactions **declare all prefix paths** they need exclusive access to (e.g., `store.agent.ledger`).
+- Transactions are **queued in arrival order** and executed sequentially.
+- Inside a transaction: only variables, arithmetic, control flow, and store access. **No `@python def` calls, no `prompt`, no `spawn`, no channel operations.**
+- Transactions **cannot be nested**.
+- Single-process access uses in-process locking. Cross-process access uses SQLite's WAL mode with advisory locks on the declared prefixes.
+
 #### 2. Knowledge Base (North Star)
 
-The knowledge base is a vector database for semantic retrieval, designed as a north-star feature. KB stores are **explicitly named**, declared at project level (`dagent.toml`) with **semantic schemas**, and passed to agents as instantiation parameters with explicit access annotations (`read`, `write`, `readwrite`). Annotations can be narrowed when passing to sub-agents, never widened. Detailed KB store design (API, CLI, concurrency model, ephemeral stores) is deferred to the Phase 6 feature design.
+The knowledge base is a vector database for semantic retrieval, designed as a north-star feature. KB stores are **explicitly named**, declared at project level (`[tool.dagent.kb]` in `pyproject.toml`) with **semantic schemas**, and passed to agents as instantiation parameters with explicit access annotations (`read`, `write`, `readwrite`). Annotations can be narrowed when passing to sub-agents, never widened. Detailed KB store design (API, CLI, concurrency model, ephemeral stores) is deferred to the Phase 6 feature design.
 
 #### 3. Trace Analytics (Run Pattern Detection)
 
@@ -1945,14 +2133,14 @@ dagent analytics show <pattern-id>
 dagent analytics clear
 ```
 
-**Model selection**: Each prompt block can specify its model using an **abstract alias** defined in `dagent.toml`. Prompt blocks never reference provider-specific model names.
+**Model selection**: Each prompt block can specify its model using an **abstract alias** defined in `[tool.dagent.llm]` in `pyproject.toml`. Prompt blocks never reference provider-specific model names.
 
 ```toml
-[llm]
+[tool.dagent.llm]
 default_model = "default"
 default_thinking = 0
 
-[llm.models]
+[tool.dagent.llm.models]
 fast = "anthropic/claude-haiku-4-5"
 default = "anthropic/claude-sonnet-4-5"
 deep = "anthropic/claude-opus-4-5"
@@ -1975,47 +2163,106 @@ prompt(model="fast"):
 
 #### 4. Tool Use Model
 
-Prompt blocks support an optional `tools:` parameter declaring which functions the LLM can request. With `output: TaskPlan`, the LLM returns a structured plan of tool calls.
+**Terms introduced in this section:**
+
+| Term | Definition |
+|------|-----------|
+| `@python tool` | A function declaration that defines a tool — callable by agent code and describable to the LLM via `tools:` blocks in prompts. Distinct from `@python def` (which is a pure data transformation not exposed to the LLM) |
+| TaskPlan | A structured record produced by the LLM that references available tools by name. The LLM proposes a plan of tool invocations; it cannot execute tools directly |
+| TaskStep | A single step within a `TaskPlan`, referencing a tool name and its arguments |
+
+**Core principle**: The LLM never invokes tools directly. It produces structured data (`TaskPlan`) that *references* tools. Agent code receives the plan, inspects/approves steps, and executes them deterministically. Each tool execution round is a visible state transition.
+
+**Tool declaration with `@python tool`**:
 
 ```dagent
-record Task:
-  tool: str
-  params: dict
+@python tool web_search(query: str, max_results: int = 10) -> list[SearchResult]:
+  # Tool description (included in LLM prompt):
+  # Search the web for information. Returns a list of search results.
+  import httpx
+  # ... implementation
+```
+
+`@python tool` is syntactically identical to `@python def` but semantically distinct:
+- **`@python def`**: A pure data transformation. Not exposed to the LLM. Cannot be listed in `tools:` blocks.
+- **`@python tool`**: An action with potential side effects. Exposed to the LLM via `tools:` blocks. The tool's docstring/comments are included in the LLM prompt as tool descriptions.
+
+`dtools.*` is the standard library of `@python tool` definitions that ship with the runtime.
+
+**Tool use in prompts — the `tools:` block**:
+
+The `tools:` block in a prompt lists tools available to the LLM. This is metadata — tool descriptions and signatures are included in the prompt context so the LLM can plan, but the LLM cannot invoke tools directly.
+
+```dagent
+record TaskStep:
+  tool: str            # Tool name (e.g., "web_search", "file_read")
+  arguments: dict      # Arguments to pass to the tool
+  reason: str          # Why this step is needed
 
 record TaskPlan:
-  tasks: list[Task]
-
-record TaskResult:
-  task: Task
-  output: any
-  error: str | None
+  steps: list[TaskStep]  # Ordered list of proposed tool invocations
+  reasoning: str         # Overall reasoning for the plan
 ```
-
-Execution is agent-controlled:
 
 ```dagent
-state executing(bug: Bug, plan: TaskPlan, ctx: PromptContext):
-  approved = [t for t in plan.tasks if is_safe(t)]
-
-  plan.run(approved):
-    route {
-      list[TaskResult] as results -> execution_results,
-      TaskError as e -> execution_results
+state planning(task: Task):
+  prompt(name="create_plan"):
+    system: You are a planning assistant.
+    user: Create a plan to accomplish: {task.description}
+    tools: [web_search, file_read, file_write]
+    output: TaskPlan
+    transition {
+      TaskPlan as plan -> reviewing(task, plan),
+      PromptError as e -> failed(e)
     }
-
-  transition {
-    execution_results {
-      list[TaskResult] as results -> verifying(bug, results),
-      TaskError as e -> failed(bug, "Tool execution failed")
-    }
-  }
 ```
+
+**Agent-code approval loop**:
+
+The agent receives a `TaskPlan` as structured output and decides which steps to execute:
+
+```dagent
+state reviewing(task: Task, plan: TaskPlan):
+  approved = [step for step in plan.steps if is_allowed(step)]
+  if not approved:
+    -> failed("No steps approved")
+  -> executing(task, approved, 0, [])
+
+state executing(task: Task, steps: list[TaskStep], idx: int, results: list[ToolResult]):
+  if idx >= len(steps):
+    -> replanning(task, results)
+  step = steps[idx]
+  result = execute_tool(step)
+  results.append(result)
+  -> executing(task, steps, idx + 1, results)
+
+state replanning(task: Task, results: list[ToolResult]):
+  prompt(name="next_step"):
+    system: You are a planning assistant.
+    user:
+      Task: {task.description}
+      Tool results so far: {results}
+      What should we do next? If done, provide the final answer.
+    tools: [web_search, file_read, file_write]
+    output: TaskPlanOrResult
+    transition {
+      TaskPlanOrResult{plan: TaskPlan as plan} -> reviewing(task, plan),
+      TaskPlanOrResult{result: FinalResult as result} -> done(result),
+      PromptError as e -> failed(e)
+    }
+```
+
+**Key design decisions**:
+- **Visible state transitions**: Each tool execution round is a state transition — the agent's control flow is inspectable in the trace.
+- **No implicit tool loops**: The LLM cannot loop on tool calls transparently. Each round goes through agent code, which decides whether to continue.
+- **`tools:` is metadata**: The `tools:` block provides tool descriptions to the LLM's context. It does not create an execution mechanism.
+- **Security preserved**: The LLM only produces `TaskPlan` records (structured data). All side effects are triggered by deterministic agent code.
 
 **Multi-modal prompt input**: Prompt blocks can embed non-text artifacts using the same `{artifact}` interpolation syntax. The runtime handles format conversion per provider.
 
 **Streaming prompt output**
 
-Inline prompts support incremental delivery via a `stream_parser` — a pure `fn` that the LLM Gateway applies to produce semantic chunks.
+Prompt blocks support incremental delivery via a `stream_parser` — a pure `fn` that runs in the agent's execution context to produce semantic chunks from raw LLM output. The gateway delivers raw chunks; the agent-side `stream_parser` transforms them.
 
 ```dagent
 record PromptChunk:
@@ -2029,14 +2276,14 @@ record PromptCancelled:
 
 **`stream_parser` semantics:**
 
-- A pure `fn` value — runs in the gateway, not the agent.
-- Only available on inline prompts, not `prompt_state`.
+- A pure `fn` value — runs in the agent's execution context as an async task. The gateway delivers raw chunks; the `stream_parser` transforms them into semantic chunks before routing.
+- Only available on prompt blocks with `route` handlers (not terminal `transition`).
 - `stream_parser` and `chunk` handler are mandatory companions — parse-time error if one is missing.
 - Only supported for `output: str`.
 
 **Prompt cancellation**:
 
-Inline prompts return a `prompt_ref` — an opaque handle to the in-flight prompt request. The agent can cancel a prompt with `kill(prompt_ref)`, which causes the gateway to abort the request and deliver a `PromptCancelled` record on the prompt's reply channel.
+Inline prompts return a `prompt_ref` — an opaque handle to the in-flight prompt request. The agent can cancel a prompt with `cancel(prompt_ref)`, which causes the gateway to abort the request and deliver a `PromptCancelled` record on the prompt's reply channel.
 
 ```dagent
 state cross_checking(data: Data):
@@ -2068,11 +2315,11 @@ state cross_checking(data: Data):
   }
 
 state got_first(result: any, other: prompt_ref):
-  kill(other)   # cancel the still-running prompt
+  cancel(other)   # cancel the still-running prompt
   -> done(result)
 ```
 
-`prompt_state` prompts cannot be cancelled — there is no way to obtain a `prompt_ref` because the state blocks on the result. If cancellation is needed, use an inline prompt with `route` or terminal `transition` instead.
+Prompts using `await` or terminal `transition` do not expose a `prompt_ref` — there is no handle to cancel. If cancellation is needed, use a prompt with a `route` block to obtain the `prompt_ref`.
 
 #### 5. Prompt Context Management
 
@@ -2085,7 +2332,7 @@ Prompt context is an **explicit value** — an opaque data structure representin
 | `prompt_context_new` | `(system_prompt: str) -> PromptContext` | Create a new empty context with a system prompt |
 | `prompt(ctx=...)` | Prompt with context | Pass context to a prompt call. Updated context returned as part of the response |
 | `prompt_context_trim` | `(ctx: PromptContext, keep_recent: int) -> PromptContext` | Keep only the N most recent turns |
-| `prompt_context_compact` | `(ctx: PromptContext, instructions: str)` with `route` block or in `prompt_state` transition | Asynchronous LLM call for compaction |
+| `prompt_context_compact` | `(ctx: PromptContext, instructions: str)` with `route` block or terminal `transition` | Asynchronous LLM call for compaction |
 | `prompt_context_tokens` | `(ctx: PromptContext) -> int` | Returns the current token count |
 
 **Key design decisions**:
@@ -2109,7 +2356,7 @@ dagent analytics <subcommand>
 dagent trace <subcommand>
 ```
 
-**`dagent init`**: Creates a minimal project directory with `pyproject.toml` and skeleton `dagent.toml`.
+**`dagent init`**: Creates a minimal project directory with `pyproject.toml` (including `[tool.dagent]` section) and a skeleton `.dg` file.
 
 **Getting Started flow**:
 
@@ -2131,7 +2378,7 @@ Deferred to individual feature designs.
 | Data format | Versioning mechanism | Compatibility rule |
 |---|---|---|
 | **Trace format** | `version` field in the trace header | Old traces remain readable by newer runtimes |
-| **KB schemas** | Version pinned in `dagent.toml` per KB store | Breaking schema changes require purge and re-index |
+| **KB schemas** | Version pinned in `[tool.dagent.kb]` per KB store | Breaking schema changes require purge and re-index |
 | **IR node classes** | Additive-only evolution | New node types do not break older programs |
 
 ## System Architecture
@@ -2239,7 +2486,7 @@ All runtime instrumentation uses OpenTelemetry from the start.
 **Development sequence**:
 
 ```
-Phase 0:  Define IR node classes + formal grammar (reference spec)
+Phase 0:  Define IR node classes + draft formal grammar
           ↓
 Phase 1:  Build parser + runtime together; agents authored in .dg DSL
           Iterate on DSL ergonomics as runtime features land
@@ -2260,7 +2507,7 @@ Phase 3+: Python IR remains for programmatic generation
 
 #### ADR-003: Compiler-managed prompt channels
 
-**Decision**: Prompts and background `@python def` (Mode B) are only invocable through compiler-managed constructs: `prompt_state` (blocking) and inline prompts/defs with `route` blocks (non-blocking). Manual `reply_to:` wiring is not supported.
+**Decision**: Prompts and background `@python def` (Mode B) are only invocable through compiler-managed constructs: prompt blocks with terminal `transition` (blocking, single-source), `await` (inline blocking), and prompt/def blocks with `route` (non-blocking, multi-channel). Manual `reply_to:` wiring is not supported.
 
 **Rationale**:
 - The compiler generates anonymous reply channels with correct type lists, eliminating the type-consistency gap.
@@ -2273,7 +2520,7 @@ Phase 3+: Python IR remains for programmatic generation
 
 In Dagent, **the LLM only produces structured data (records)**. All actions are triggered by deterministic code. The LLM cannot escape the `prompt:` block. The attack surface is "what did the agent author wire up?" — explicit, auditable, and visible in the source.
 
-**Tool use preserves this model.** The `TaskPlan` is data, not execution. The agent's code decides which tasks to approve before calling `plan.run(approved)`. The LLM cannot invoke tools directly.
+**Tool use preserves this model.** The `TaskPlan` is data, not execution. The agent's code decides which steps to approve before executing them. The LLM cannot invoke tools directly — it proposes plans via structured output, and agent code executes approved steps as visible state transitions.
 
 #### Standard Tool Library (`dtools.*`)
 
@@ -2321,18 +2568,18 @@ In Dagent, **the LLM only produces structured data (records)**. All actions are 
 | `dtools.user_print` | `(content: str)` | Print text to the user |
 | `dtools.user_prompt` | `(question: str)` | Ask the user a question (background operation with `route`/`transition`) |
 
-**Tool Security Scoping (`dagent.toml`)**:
+**Tool Security Scoping (`[tool.dagent.security]` in `pyproject.toml`)**:
 
 ```toml
-[security.tools.file]
+[tool.dagent.security.tools.file]
 read   = { allow = ["./workspace/**", "./docs/**"], deny = ["/etc/**", "~/.ssh/**"] }
 write  = { allow = ["./workspace/**"], deny = ["**/*.dg", "**/.env"] }
 
-[security.tools.web]
+[tool.dagent.security.tools.web]
 search = { enabled = true }
 fetch  = { allow_domains = ["docs.python.org", "*.github.com"] }
 
-[security.tools.git]
+[tool.dagent.security.tools.git]
 allow = ["status", "diff", "log", "add", "commit", "push", "branch"]
 deny  = ["force-push", "reset --hard"]
 ```
@@ -2368,22 +2615,22 @@ Phase 1 Feature 4 includes a minimal LLM Gateway (single-provider FIFO queue wit
 - **Throttling**: Rate-limits per provider/model.
 - **Transparent retry**: 429, 5xx, and network timeouts retried automatically.
 - **Result delivery**: Via `route` handlers or compiler-managed anonymous channels.
-- **Streaming**: Via `stream_parser` function applied by the gateway.
+- **Streaming**: Raw chunks delivered to agent; `stream_parser` applied in agent context.
 
 ```toml
-[llm]
+[tool.dagent.llm]
 default_model = "default"
 max_concurrent_requests = 10
 llm_unavailable_timeout = 120
 default_thinking = 0
 priority_lanes = true
 
-[llm.models]
+[tool.dagent.llm.models]
 fast = "anthropic/claude-haiku-4-5"
 default = "anthropic/claude-sonnet-4-5"
 deep = "anthropic/claude-opus-4-5"
 
-[llm.providers.anthropic]
+[tool.dagent.llm.providers.anthropic]
 auth = "api_key"
 api_key_env = "ANTHROPIC_API_KEY"
 ```
@@ -2398,7 +2645,9 @@ api_key_env = "ANTHROPIC_API_KEY"
 
 When a channel's buffer fills, senders are suspended (backpressure). If 50 agents send to the same channel and the receiver is slow, all 50 senders block. The backpressure cascades: each blocked sender stops processing its own incoming channels, potentially blocking its own senders.
 
-*Runtime behavior*: `StallWarning` records are emitted when agents exceed `stall_warning_threshold` (configurable in `dagent.toml`). The `channel_backpressure` trace event records sender ID, channel name, and wait duration. The overflow mechanism (`value -> channel, overflow: overflow_ch`) allows non-blocking sends with explicit notification.
+*Runtime behavior*: `StallWarning` records are emitted when agents exceed `stall_warning_threshold` (configurable in `[tool.dagent]`). The `channel_backpressure` trace event records sender ID, channel name, and wait duration. The overflow mechanism (`value -> channel, overflow: overflow_ch`) allows non-blocking sends with explicit notification.
+
+**Deadlock cycle analysis**: When a `StallWarning` fires, the runtime performs wait-for graph analysis across all blocked agents. If a cycle is detected (Agent A waiting on channel X held by Agent B, which is waiting on channel Y held by Agent A), a `DeadlockDetected` record is emitted with the full cycle path. Post-mortem cycle analysis is also available via trace files using `dagent analytics deadlocks`.
 
 *Mitigation*: Design with bounded fan-in. Use orchestration agents (`fan_out`, `work_distributor`) that aggregate results internally before forwarding. Monitor `channels_at_capacity` in `RuntimeMetrics`.
 
@@ -2422,7 +2671,7 @@ A synchronous `@python def` is wrapped in `asyncio.to_thread()`, so it runs in a
 
 `store.run.*` is in-memory with no implicit size limit. An agent that accumulates data (e.g., appending to a list indefinitely) can consume all available memory.
 
-*Runtime behavior*: `max_store_size_mb` (configurable in `dagent.toml`) sets a per-agent limit. When `warn_at_percentage` is reached, a warning is logged. When the limit is exceeded, the agent is terminated with an error. The `store_write` trace event records writes for post-mortem analysis.
+*Runtime behavior*: `max_store_size_mb` (configurable in `[tool.dagent]`) sets a per-agent limit. When `warn_at_percentage` is reached, a warning is logged. When the limit is exceeded, the agent is terminated with an error. The `store_write` trace event records writes for post-mortem analysis.
 
 *Mitigation*: Set `max_store_size_mb` appropriately. Design agents to process and discard data rather than accumulate indefinitely. Use KB stores for large datasets.
 
@@ -2467,7 +2716,7 @@ error: LLM output validation failed for prompt at agents/researcher.dg:31
 
 **`@python def` errors**: Python tracebacks point directly at `.dg` source.
 
-**Channel/concurrency errors**: Stall detection via `StallWarning` and `ChannelClosed` errors.
+**Channel/concurrency errors**: Stall detection via `StallWarning`, deadlock cycle detection via `DeadlockDetected`, and `ChannelClosed` errors.
 
 ### Observability, Debugging, and Development Environment
 
@@ -2501,6 +2750,7 @@ Traces are structured event logs (JSON Lines). Core event types:
 | `tool_call` | tool name, arguments, result, duration |
 | `agent_spawn` | child agent ref, agent type, parameters |
 | `agent_complete` | agent ID, result or error, duration |
+| `record_copy` | source agent ID, destination, record type, size_bytes, duration_us |
 | `error` | error category, message, stack trace |
 
 #### Dagent Studio
@@ -2577,28 +2827,30 @@ assert store.run.failed_attempts < 10, "Too many failed attempts"
 #### Configuration
 
 ```toml
-[traces]
+[tool.dagent.traces]
 enabled = true
 dir = ".dagent/traces"
 retention = "30d"
 include_prompt_payloads = true
 include_channel_buffer_depth = true
 
-[cost_tracking]
+[tool.dagent.cost_tracking]
 enabled = true
 
-[testing]
+[tool.dagent.testing]
 eval_parallel = false
 eval_cost_limit = 5.00
 ```
 
 ## Open Questions
 
-- **KB store schema migration**: Persistent KB stores declared in `dagent.toml` outlive agent versions, but v1 uses strict validation + purge on mismatch. The proper solution -- monotonically versioned semantic schemas with developer-provided migration functions -- is deferred. Key sub-problems: migration chain ordering, rollback semantics, multi-store coordination, and KB re-embedding after schema changes.
+- **KB store schema migration**: Persistent KB stores declared in `[tool.dagent.kb]` outlive agent versions, but v1 uses strict validation + purge on mismatch. The proper solution -- monotonically versioned semantic schemas with developer-provided migration functions -- is deferred. Key sub-problems: migration chain ordering, rollback semantics, multi-store coordination, and KB re-embedding after schema changes.
 
 - **Channel priority and fairness**: The current `transition{}` block semantics use first-match-in-declaration-order when messages are available on multiple channels. This creates starvation risk for lower-priority channels. A `(channel, message_type)` priority model is needed for production workloads but introduces fairness, ordering, and starvation concerns. Deferred to a dedicated design pass.
 
-- **~~Inline prompt boilerplate~~** *(Resolved)*: Inline prompts and background defs support a terminal `transition` block (same syntax as `prompt_state`) when they are the sole async source for the state's transition. This eliminates wrapper records and redundant `route` blocks for the common case. When the transition also listens on other channels or multiple async sources feed into it, `route` blocks are still required, but state locals persist through async boundaries — so direct forwarding (`Pattern -> channel`) suffices without wrapper records in most cases. See **Terminal `transition` on inline prompts and background defs**.
+- **~~Inline prompt boilerplate~~** *(Resolved)*: Prompt blocks support a terminal `transition` block when they are the sole async source for the state's transition. Additionally, the `await` keyword provides the simplest path for single-source async operations. When the transition also listens on other channels or multiple async sources feed into it, `route` blocks are still required, but state locals persist through async boundaries — so direct forwarding (`Pattern -> channel`) suffices without wrapper records in most cases.
+
+- **~~Tool use model~~** *(Resolved)*: `@python tool` declares tools (distinct from `@python def`). `dtools.*` is the standard library of tools. The LLM sees tool descriptions via `tools:` blocks in prompts but cannot invoke tools directly — it produces `TaskPlan` records. Agent code approves and executes steps as visible state transitions.
 
 ### Feature Roadmap
 
@@ -2608,21 +2860,22 @@ The HLD is designed to be sliced into smaller feature designs. Each phase produc
 
 | # | Feature | Depends On | What it Unlocks |
 |---|---------|-----------|-----------------|
-| 0a | **Dagent IR Node Classes** — Python class definitions for every DSL construct. The `Prompt` node supports two invocation mechanisms: `prompt_state` (blocking) and inline prompts (non-blocking with `route` block). Each node validates children at construction time. Every node carries source location metadata. The IR module (`dagent.ir`) is the canonical API for programmatic agent construction | — | Everything |
-| 0b | **Formal Grammar (Reference Spec)** — PEG or EBNF grammar covering the `.dg` language surface. Grows incrementally as features land. Where HLD examples disagree with the grammar, the grammar wins | 0a | Normative `.dg` syntax spec |
+| 0a | **Dagent IR Node Classes** — Python class definitions for every DSL construct. The `Prompt` node supports terminal `transition` (blocking, single-source) and `route` blocks (non-blocking, multi-channel). Each node validates children at construction time. Every node carries source location metadata. The IR module (`dagent.ir`) is the canonical API for programmatic agent construction | — | Everything |
+| 0b | **Formal Grammar (Draft)** — PEG or EBNF grammar covering the Phase 1 `.dg` language surface. Grows incrementally as features land in later phases. The grammar is provisional until Phase 2 validates it against real stateful agents — implementation experience wins over grammar formalism until then. Where HLD examples disagree with the grammar, resolve by updating whichever is less consistent with implementation experience | 0a | Draft `.dg` syntax spec |
 | 0c | **Grammar Validation Corpus** — parse HLD examples plus 10+ edge-case programs (including adversarial cases) through a throwaway parser to validate unambiguity | 0b | Grammar confidence |
 | 0d | **VS Code TextMate Grammar** — syntax highlighting for `.dg` files | 0b | Usable developer experience |
+| 0e | **DSL vs. Python Comparison** — implement the Research Team example (Example 2) in both the `.dg` DSL (on paper) and plain Python (asyncio + dataclasses, runnable). Compare line count, cognitive load, correctness-by-construction, and error handling clarity side-by-side. If the DSL version is not clearly better in readability and correctness-by-construction, the DSL design needs another iteration before proceeding to Phase 1. This comparison document is a **Phase 1 entry gate** | 0b | Confidence that the DSL justifies its existence |
 
-*Milestone: IR node classes exist and can represent all HLD examples. A formal grammar reference specification exists. VS Code highlights `.dg` files correctly.*
+*Milestone: IR node classes exist and can represent all HLD examples. A draft formal grammar exists (finalized after Phase 2 validates it against stateful agents). VS Code highlights `.dg` files correctly. A side-by-side DSL vs. Python comparison demonstrates clear DSL advantages.*
 
 **Phase 1 — Minimum Viable Runtime** (goal: Example 1 works end-to-end via `.dg` DSL)
 
 | # | Feature | Depends On | What it Unlocks |
 |---|---------|-----------|-----------------|
-| 1 | **`.dg` Parser** — lexer + parser from Phase 0 grammar. Produces Dagent IR from `.dg` source files. Validated against grammar corpus. Grows incrementally with each new language feature | 0a, 0b, 0c | `.dg` files as the authoring interface from day one |
-| 2 | **Runtime Engine** — IR graph walker with execution pointers, expressions, variables, control flow, `def` execution | 0a, 1 | Everything |
+| 1 | **`.dg` Parser** — lexer + parser from Phase 0 grammar. Produces Dagent IR from `.dg` source files. Validated against grammar corpus. Covers Phase 1 grammar subset; grows incrementally with each new language feature in later phases | 0a, 0b, 0c | `.dg` files as the authoring interface from day one |
+| 2 | **Runtime Engine** — IR graph walker with execution pointers, expressions, variables, control flow, `def` execution, `await` keyword | 0a, 1 | Everything |
 | 3 | **Record & Type System** — runtime support for records, enums, `fn` type, `AgentSpec`, lambda expressions, partial application, runtime validation | 0a, 2 | Typed data throughout |
-| 4 | **Prompt Blocks & LLM Integration** — runtime execution of prompt IR nodes via `prompt_state` and inline prompts. Minimal LLM Gateway (single-provider FIFO queue with configurable concurrency). Anthropic Python SDK, modular provider interface | 2, 3 | Agents can call LLMs |
+| 4 | **Prompt Blocks & LLM Integration** — runtime execution of prompt IR nodes via terminal `transition` and `route` blocks. Minimal LLM Gateway (single-provider FIFO queue with configurable concurrency). Anthropic Python SDK, modular provider interface | 2, 3 | Agents can call LLMs |
 | 5 | **Python Interop** — execution of `@python def` blocks from IR, type marshaling | 2, 3 | Real-world side effects |
 | 6 | **Error Handling** — `try/recover` IR node execution with retries and fallback values | 2 | Robustness |
 | 7 | **CLI Runner v1** — `dagent run` accepting `.dg` files, progress logging, `pyproject.toml` bootstrapping | 1-6 | You can actually run agents |
@@ -2650,6 +2903,7 @@ Before investing in multi-agent orchestration, validate that the single-agent pr
 - Are developers adopting it for real use cases?
 - Do the testing primitives work in practice?
 - Does it outperform the alternatives (LangGraph, CrewAI, etc.) for single-agent workflows?
+- **DSL vs. Python comparison (updated)**: Re-run the Phase 0 Feature 0e comparison with a stateful agent (Example 3). The DSL must demonstrate clear advantages in readability, correctness-by-construction, and debuggability over the plain Python equivalent. If it doesn't, iterate on the DSL design before proceeding.
 
 **If the answer to any of these is "no," iterate on Phases 1-2 before proceeding.** Phase 3+ is only justified if the single-agent experience is demonstrably better than existing alternatives. Do not proceed on momentum alone.
 
@@ -2657,9 +2911,10 @@ Before investing in multi-agent orchestration, validate that the single-agent pr
 
 | # | Feature | Depends On | What it Unlocks |
 |---|---------|-----------|-----------------|
-| 14 | **Channel System** — typed point-to-point channels, `->` sends, `bind`/`unbind`, `transition{}` blocks, backpressure | Phase 1, 2 | Inter-agent communication |
-| 15 | **Agent Spawning & Lifecycle** — `spawn` with results on `children`, built-in channels, `on_child_error`, cascade shutdown, per-agent timeouts | 9, 10, 14 | Multi-agent programs |
-| 16 | **Standard Library Orchestration Agents** — `map_reduce`, `pipeline`, `fan_out` as library agents | 14, 15 | Common orchestration patterns |
+| 14 | **Channel System** — typed point-to-point channels, `->` sends, `bind`/`unbind`, `transition{}` blocks with evaluation algorithm and `first` keyword, backpressure | Phase 1, 2 | Inter-agent communication |
+| 15 | **Agent Spawning & Lifecycle** — `spawn` with result channel binding (`spawn spec, result -> channel`), built-in channels (stdout for lifecycle signals, children multiplexer), `wrap_up` for cooperative termination, `on_child_error`, cascade shutdown, per-agent timeouts | 9, 10, 14 | Multi-agent programs |
+| 15a | **Generic Type Parameters & AgentSpec Interfaces** — generic types on agents, `AgentSpec` interface declarations with typed channel contracts | 14, 15 | Reusable orchestration agents |
+| 16 | **Standard Library Orchestration Agents** — `map_reduce`, `pipeline`, `fan_out` as library agents using generic types | 14, 15, 15a | Common orchestration patterns |
 
 *Milestone: Research Team (Example 2) and full Support Bot (Example 3) work.*
 
@@ -2668,6 +2923,7 @@ Before investing in multi-agent orchestration, validate that the single-agent pr
 | # | Feature | Depends On | What it Unlocks |
 |---|---------|-----------|-----------------|
 | 17 | **LLM Gateway v2** — priority lanes, multi-provider support, throttling, transparent retry, full streaming support. Upgrades the minimal gateway from Phase 1 Feature 4 | 4 | Reliable LLM calls at scale |
+| 17a | **Persistent Store Transactions** — transaction system for `store.agent.*` with declared prefix locks, sequential execution, SQLite WAL for cross-process access | 9 | Safe concurrent persistent state |
 | 18 | **Security v1** — tool library allow/deny scoping, outbound content validation, `@python def` isolation profiles | 5 | Safe deployment |
 | 19 | **Security Auditing** — `dagent audit` CLI for static analysis. Auto-runs on `dagent install` | 2, 5, 18 | Trust decisions |
 

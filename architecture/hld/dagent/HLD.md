@@ -34,6 +34,8 @@ Current approaches to building AI agents suffer from several fundamental problem
 
 5. **No memory model for learning**: There is no established model for agents to learn from past runs. When an agent run fails or deviates from its plan, that experience is lost.
 
+6. **LLM tool-use competence is narrow**: Commercial agents like Codex and Claude Code perform well because the LLM behind them has been trained extensively on their specific built-in tools. When the same LLMs are given unfamiliar tools (e.g., MCP actions), performance degrades noticeably — the model stumbles more, produces invalid tool calls, and needs more attempts to accomplish simple tasks. This means that for a given set of domain-specific tools, either the LLM needs fine-tuning on those tools, or the agent framework needs to reduce the LLM's exposure to tool-use decisions. Dagent takes the latter approach: deterministic control flow handles orchestration and tool execution, so the LLM is only asked to produce structured data (plans, analysis, generation) — tasks where general-purpose LLMs already excel. This mitigates the tool-use competence gap without requiring model fine-tuning, though fine-tuning remains an option for further improvement.
+
 Writing control flow in plain text or markdown is inherently ambiguous. Agents need structured coordination patterns and schema-based communication. Dagent addresses this by giving developers a purpose-built language where deterministic logic is expressed deterministically, and LLM reasoning is invoked only where it genuinely adds value.
 
 ### Target Audience & Positioning
@@ -2629,15 +2631,24 @@ priority_lanes = true
 fast = "anthropic/claude-haiku-4-5"
 default = "anthropic/claude-sonnet-4-5"
 deep = "anthropic/claude-opus-4-5"
+domain = "private/legal-review-v3"
 
 [tool.dagent.llm.providers.anthropic]
 auth = "api_key"
 api_key_env = "ANTHROPIC_API_KEY"
+
+[tool.dagent.llm.providers.private]
+type = "openai_compatible"
+base_url_env = "PRIVATE_LLM_BASE_URL"
+auth = "api_key"
+api_key_env = "PRIVATE_LLM_API_KEY"
 ```
 
-**Modular provider architecture**: Ships with an Anthropic provider. Additional providers can be added behind the same interface.
+**Modular provider architecture**: Ships with an Anthropic provider. Additional providers are added behind the same interface. The model alias system (`fast`, `default`, `domain`, etc.) decouples agent code from provider details — a prompt block that says `model="domain"` works identically whether that alias points to a cloud API or a privately hosted model.
 
-**Authentication**: Supports `api_key` (default) and `oauth` (Claude Pro/Max subscription).
+**Private and fine-tuned model support**: Because LLM tool-use competence is narrow (see Background, problem 6), domain-specific agents often benefit from fine-tuned models trained on their particular tools and output schemas. The provider configuration supports OpenAI-compatible endpoints out of the box, covering most private hosting platforms (vLLM, TGI, Ollama, etc.). This is a first-class concern, not an afterthought — the abstract model alias system means an agent can mix cloud models for general reasoning with private fine-tuned models for domain-specific tasks within the same program.
+
+**Authentication**: Supports `api_key` (default) and `oauth` (Claude Pro/Max subscription). Private providers use whatever auth their endpoint requires, configured via environment variables.
 
 #### Failure Mode Analysis
 

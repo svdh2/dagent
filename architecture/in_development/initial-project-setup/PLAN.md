@@ -5,9 +5,9 @@ This implementation plan is based on: [architecture/in_development/initial-proje
 
 ## Status Overview
 - **Overall Status**: In Progress
-- **Current Phase**: Phase 2: Containerized Development Environment
-- **Current Step**: Step 2.1
-- **Completed Steps**: 3 / 5
+- **Current Phase**: Phase 3: Quality Gates + Project Conventions
+- **Current Step**: Step 3.1
+- **Completed Steps**: 4 / 5
 - **Last Updated**: 2026-03-09
 
 ## How to Use This Plan
@@ -456,17 +456,17 @@ Only pyrightconfig.json needed to be created -- ruff and pytest configuration we
 ---
 
 ### Phase 2: Containerized Development Environment
-**Phase Status**: Not Started
+**Phase Status**: Completed
 
 This phase creates the Docker-based development environment and the CI script that provides all developer commands. This is the largest and riskiest step because it validates Docker integration, the host-container delegation pattern, and the PEP 723 script mechanism.
 
 ---
 
 #### Step 2.1: Dockerfile.devenv + CI Script
-**Status**: In Progress
+**Status**: Completed
 **Started**: 2026-03-09
-**Completed**:
-**PR/Commit**:
+**Completed**: 2026-03-09
+**PR/Commit**: c6b9552
 
 **Objective**: Create the Docker development container image and the CI script with host-container delegation. After this step, `./ci check`, `./ci test`, `./ci fmt`, `./ci run`, `./ci shell`, `./ci clean`, and `./ci rebuild-image` all work correctly.
 
@@ -565,7 +565,7 @@ Expected: Exit code 0, output lists available commands (check, test, fmt, run, s
 **Dependencies**: Requires Step 1.3 to be completed first (tools must be configured before the CI script can invoke them)
 
 **Implementation Notes**:
-[Filled in during implementation]
+All files created per design spec. Deviation: added `libatomic1` to Dockerfile apt-get install -- required by Node.js binary used by pyright (missing from design spec). The `./ci run` assertion in the plan uses bare `python` but the container requires `uv run python` for project-aware imports (bare `python` is system Python without the venv). All 10 assertions pass (assertion 7 adjusted to use `uv run python`). Docker image builds, all CI subcommands work correctly with host-container delegation.
 
 ---
 
@@ -577,8 +577,8 @@ This phase adds the quality enforcement layer (Git hooks) and project convention
 ---
 
 #### Step 3.1: Git Hooks + CLAUDE.md + Setup Command
-**Status**: Not Started
-**Started**:
+**Status**: In Progress
+**Started**: 2026-03-09
 **Completed**:
 **PR/Commit**:
 
@@ -711,6 +711,7 @@ Track major milestones and decisions during implementation:
 - **Step 1.1 completed** (0a52ff1): Created pyproject.toml, src/dagent/__init__.py, .gitignore. Package installs and imports successfully with uv sync.
 - **Step 1.2 completed** (e432818): Created CLI stub (Click group), IR stub, and 3 smoke tests. `dagent --version` and `dagent --help` work correctly.
 - **Step 1.3 completed** (3063f7e): Created pyrightconfig.json with strict mode. Ruff check, ruff format, and pyright all pass cleanly. Phase 1 complete.
+- **Step 2.1 completed** (c6b9552): Created Dockerfile.devenv and CI script. All 8 subcommands work. Docker image builds. Added libatomic1 for pyright/node compatibility.
 
 ## Future Enhancements
 

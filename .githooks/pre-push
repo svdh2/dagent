@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== Pre-push checks ==="
+./ci check
+./ci test
+echo "=== All pre-push checks passed ==="

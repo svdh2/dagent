@@ -6,8 +6,8 @@ This implementation plan is based on: [architecture/in_development/initial-proje
 ## Status Overview
 - **Overall Status**: In Progress
 - **Current Phase**: Phase 1: Installable Package Foundation
-- **Current Step**: Step 1.1
-- **Completed Steps**: 0 / 5
+- **Current Step**: Step 1.2
+- **Completed Steps**: 1 / 5
 - **Last Updated**: 2026-03-09
 
 ## How to Use This Plan
@@ -185,10 +185,10 @@ This phase creates the minimal Python package structure so that `uv sync` and `u
 ---
 
 #### Step 1.1: pyproject.toml + Package Init + .gitignore
-**Status**: In Progress
+**Status**: Completed
 **Started**: 2026-03-09
-**Completed**:
-**PR/Commit**:
+**Completed**: 2026-03-09
+**PR/Commit**: 0a52ff1
 
 **Objective**: Create the minimal installable Python package. After this step, `uv sync` succeeds and `python -c "import dagent"` works.
 
@@ -265,13 +265,13 @@ Expected: Exit code 0, prints "OK"
 **Dependencies**: None
 
 **Implementation Notes**:
-[Filled in during implementation]
+All files created per design spec. `uv sync` succeeds, package imports correctly, version is 0.1.0. All 5 verification assertions passed. The `target/` directory is created but gitignored as intended. The `pyproject.toml` includes all tool configuration sections (ruff, pytest) from the design document in addition to project metadata, as they are part of the same file.
 
 ---
 
 #### Step 1.2: CLI Stub + IR Stub + Smoke Tests
-**Status**: Not Started
-**Started**:
+**Status**: In Progress
+**Started**: 2026-03-09
 **Completed**:
 **PR/Commit**:
 
@@ -707,7 +707,8 @@ Expected: Exit code 0
 ## Implementation Log
 Track major milestones and decisions during implementation:
 
-### [Date entries will be added during implementation]
+### 2026-03-09
+- **Step 1.1 completed** (0a52ff1): Created pyproject.toml, src/dagent/__init__.py, .gitignore. Package installs and imports successfully with uv sync.
 
 ## Future Enhancements
 

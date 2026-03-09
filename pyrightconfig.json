@@ -1,0 +1,10 @@
+{
+    "include": ["src"],
+    "pythonVersion": "3.11",
+    "typeCheckingMode": "strict",
+    "reportMissingTypeStubs": "warning",
+    "reportUnknownMemberType": "warning",
+    "reportUnknownParameterType": "warning",
+    "reportUnknownVariableType": "warning",
+    "reportUnknownArgumentType": "warning"
+}

@@ -6,8 +6,8 @@ This implementation plan is based on: [architecture/in_development/initial-proje
 ## Status Overview
 - **Overall Status**: In Progress
 - **Current Phase**: Phase 1: Installable Package Foundation
-- **Current Step**: Step 1.2
-- **Completed Steps**: 1 / 5
+- **Current Step**: Step 1.3
+- **Completed Steps**: 2 / 5
 - **Last Updated**: 2026-03-09
 
 ## How to Use This Plan
@@ -270,10 +270,10 @@ All files created per design spec. `uv sync` succeeds, package imports correctly
 ---
 
 #### Step 1.2: CLI Stub + IR Stub + Smoke Tests
-**Status**: In Progress
+**Status**: Completed
 **Started**: 2026-03-09
-**Completed**:
-**PR/Commit**:
+**Completed**: 2026-03-09
+**PR/Commit**: e432818
 
 **Objective**: Create the Click-based CLI entry point, the IR module stub, and smoke tests. After this step, `dagent --version` works and `uv run pytest` passes.
 
@@ -361,13 +361,13 @@ Expected: Exit code 0, output contains "0.1.0"
 **Dependencies**: Requires Step 1.1 to be completed first
 
 **Implementation Notes**:
-[Filled in during implementation]
+All files created per design spec. Click CLI group with --version and --help works correctly. IR module stub created. All 3 smoke tests pass. All 6 verification assertions pass. Entry point `uv run dagent --version` prints "dagent, version 0.1.0".
 
 ---
 
 #### Step 1.3: Tool Configuration (Ruff + Pyright)
-**Status**: Not Started
-**Started**:
+**Status**: In Progress
+**Started**: 2026-03-09
 **Completed**:
 **PR/Commit**:
 
@@ -709,6 +709,7 @@ Track major milestones and decisions during implementation:
 
 ### 2026-03-09
 - **Step 1.1 completed** (0a52ff1): Created pyproject.toml, src/dagent/__init__.py, .gitignore. Package installs and imports successfully with uv sync.
+- **Step 1.2 completed** (e432818): Created CLI stub (Click group), IR stub, and 3 smoke tests. `dagent --version` and `dagent --help` work correctly.
 
 ## Future Enhancements
 

@@ -5,9 +5,9 @@ This implementation plan is based on: [architecture/in_development/initial-proje
 
 ## Status Overview
 - **Overall Status**: In Progress
-- **Current Phase**: Phase 1: Installable Package Foundation
-- **Current Step**: Step 1.3
-- **Completed Steps**: 2 / 5
+- **Current Phase**: Phase 2: Containerized Development Environment
+- **Current Step**: Step 2.1
+- **Completed Steps**: 3 / 5
 - **Last Updated**: 2026-03-09
 
 ## How to Use This Plan
@@ -178,7 +178,7 @@ graph TD
 ## Implementation Sequence
 
 ### Phase 1: Installable Package Foundation
-**Phase Status**: Not Started
+**Phase Status**: Completed
 
 This phase creates the minimal Python package structure so that `uv sync` and `uv pip install -e .` work, the `dagent` CLI entry point is functional, and all linting/type-checking tools pass cleanly. These three steps must be done in order because each builds on the previous.
 
@@ -366,10 +366,10 @@ All files created per design spec. Click CLI group with --version and --help wor
 ---
 
 #### Step 1.3: Tool Configuration (Ruff + Pyright)
-**Status**: In Progress
+**Status**: Completed
 **Started**: 2026-03-09
-**Completed**:
-**PR/Commit**:
+**Completed**: 2026-03-09
+**PR/Commit**: 3063f7e
 
 **Objective**: Configure ruff and pyright so that all existing code passes lint, format, and type checks. After this step, `uv run ruff check src/ tests/` and `uv run pyright` pass cleanly.
 
@@ -451,7 +451,7 @@ Expected: Exit code 0, 3 tests pass
 **Dependencies**: Requires Step 1.2 to be completed first
 
 **Implementation Notes**:
-[Filled in during implementation]
+Only pyrightconfig.json needed to be created -- ruff and pytest configuration were already included in pyproject.toml from Step 1.1. Pyright strict mode passes with 0 errors, 0 warnings on all existing code. Ruff check and format check also pass cleanly. All 6 verification assertions pass.
 
 ---
 
@@ -463,8 +463,8 @@ This phase creates the Docker-based development environment and the CI script th
 ---
 
 #### Step 2.1: Dockerfile.devenv + CI Script
-**Status**: Not Started
-**Started**:
+**Status**: In Progress
+**Started**: 2026-03-09
 **Completed**:
 **PR/Commit**:
 
@@ -710,6 +710,7 @@ Track major milestones and decisions during implementation:
 ### 2026-03-09
 - **Step 1.1 completed** (0a52ff1): Created pyproject.toml, src/dagent/__init__.py, .gitignore. Package installs and imports successfully with uv sync.
 - **Step 1.2 completed** (e432818): Created CLI stub (Click group), IR stub, and 3 smoke tests. `dagent --version` and `dagent --help` work correctly.
+- **Step 1.3 completed** (3063f7e): Created pyrightconfig.json with strict mode. Ruff check, ruff format, and pyright all pass cleanly. Phase 1 complete.
 
 ## Future Enhancements
 

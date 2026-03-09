@@ -1,0 +1,282 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "click>=8.1.0",
+#     "rich>=13.0.0",
+# ]
+# ///
+"""Development CI tool for the Dagent project.
+
+Container commands (check, test, fmt, run) can be run from the host
+(auto-delegates into the container) or directly inside the container
+(e.g. after ./ci shell).
+"""
+
+from __future__ import annotations
+
+import fcntl
+import grp
+import os
+import pwd
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import click
+from rich.console import Console
+
+PROJECT_ROOT = Path(__file__).parent.resolve()
+TARGET_DIR = PROJECT_ROOT / "target"
+IMAGE_NAME = "dagent-devenv"
+DOCKERFILE = PROJECT_ROOT / "Dockerfile.devenv"
+IN_CONTAINER = os.environ.get("IN_CONTAINER") == "1"
+
+console = Console()
+
+
+def run_cmd(
+    cmd: list[str], check: bool = True, **kwargs
+) -> subprocess.CompletedProcess:
+    """Run a command with logging."""
+    console.print(f"[dim]$ {' '.join(cmd)}[/dim]")
+    try:
+        return subprocess.run(cmd, check=check, text=True, **kwargs)
+    except subprocess.CalledProcessError as e:
+        console.print(f"[red]Command failed with exit code {e.returncode}[/red]")
+        raise
+
+
+def _docker_build_cmd(extra_args: list[str] | None = None) -> list[str]:
+    """Return the base docker build command with UID/GID build args."""
+    cmd = [
+        "docker", "build",
+        "--build-arg", f"HOST_UID={os.getuid()}",
+        "--build-arg", f"HOST_GID={os.getgid()}",
+        "--build-arg", f"HOST_USER={pwd.getpwuid(os.getuid()).pw_name}",
+        "--build-arg", f"HOST_GROUP={grp.getgrgid(os.getgid()).gr_name}",
+    ]
+    if extra_args:
+        cmd.extend(extra_args)
+    cmd.extend(["-t", IMAGE_NAME, "-f", str(DOCKERFILE), str(PROJECT_ROOT)])
+    return cmd
+
+
+def _find_running_containers() -> list[str]:
+    """Return container IDs running from the CI image."""
+    result = subprocess.run(
+        ["docker", "ps", "-q", "--filter", f"ancestor={IMAGE_NAME}"],
+        capture_output=True, text=True,
+    )
+    return result.stdout.strip().split("\n") if result.stdout.strip() else []
+
+
+def _kill_stale_containers():
+    """Kill running CI containers and clear the lock file."""
+    containers = _find_running_containers()
+    if not containers:
+        return
+    console.print(f"[yellow]Killing {len(containers)} stale container(s)...[/yellow]")
+    subprocess.run(["docker", "kill", *containers], capture_output=True)
+    lock_path = TARGET_DIR / ".ci.lock"
+    if lock_path.exists():
+        lock_path.unlink()
+
+
+def build_image():
+    """Build Docker image, relying on Docker layer cache to skip unchanged layers."""
+    if not DOCKERFILE.exists():
+        console.print(
+            f"[red]Dockerfile not found: {DOCKERFILE.relative_to(PROJECT_ROOT)}[/red]"
+        )
+        sys.exit(1)
+    run_cmd(_docker_build_cmd())
+
+
+def _delegate_to_container(args: list[str], force: bool = False):
+    """Build image and re-invoke ./ci inside the container.
+
+    Acquires an exclusive file lock so only one container runs at a time.
+    Checks for stale containers before starting and cleans up after.
+    """
+    build_image()
+    TARGET_DIR.mkdir(exist_ok=True)
+
+    # Pre-flight: check for stale containers
+    stale = _find_running_containers()
+    if stale:
+        if force:
+            _kill_stale_containers()
+        else:
+            console.print(
+                "[red]Stale container(s) detected from a previous run.[/red]\n"
+                "[red]Run with --force to kill them, or manually: "
+                f"docker kill {' '.join(stale)}[/red]"
+            )
+            sys.exit(1)
+
+    lock_path = TARGET_DIR / ".ci.lock"
+    with open(lock_path, "w") as lock_fd:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            console.print("[red]Another ./ci command is already running.[/red]")
+            sys.exit(1)
+        ci_cmd = "./ci " + " ".join(shlex.quote(a) for a in args)
+        try:
+            run_cmd([
+                "docker", "run", "--rm",
+                "-v", f"{PROJECT_ROOT}:/src:rw",
+                "-w", "/src",
+                IMAGE_NAME,
+                ci_cmd,
+            ])
+        finally:
+            leftover = _find_running_containers()
+            if leftover:
+                console.print(
+                    f"[yellow]Warning: {len(leftover)} container(s) still running "
+                    f"after command completed. Cleaning up...[/yellow]"
+                )
+                _kill_stale_containers()
+
+
+def _require_host(cmd_name: str):
+    """Exit with error if running inside the container."""
+    if IN_CONTAINER:
+        console.print(f"[red]'{cmd_name}' can only be run from the host.[/red]")
+        sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+@click.group()
+@click.option("--force", is_flag=True, help="Kill stale containers before running.")
+@click.pass_context
+def cli(ctx, force):
+    """Development CI tool for the Dagent project."""
+    ctx.ensure_object(dict)
+    ctx.obj["force"] = force
+
+
+# ---------------------------------------------------------------------------
+# Container commands -- run directly when IN_CONTAINER, delegate otherwise
+# ---------------------------------------------------------------------------
+
+@cli.command("run")
+@click.argument("command")
+@click.pass_context
+def run_in_container(ctx, command):
+    """Run an arbitrary command in the container.
+
+    COMMAND is a shell command string to execute.
+    Examples:
+        ./ci run "python -c 'print(1)'"
+        ./ci run "uv run ruff check src/"
+    """
+    if not IN_CONTAINER:
+        _delegate_to_container(["run", command], force=ctx.obj["force"])
+        return
+    run_cmd(["bash", "-c", command])
+
+
+@cli.command()
+@click.pass_context
+def check(ctx):
+    """Run linter, format check, and type checker."""
+    if not IN_CONTAINER:
+        _delegate_to_container(["check"], force=ctx.obj["force"])
+        return
+    run_cmd(["uv", "run", "ruff", "check", "src/", "tests/"])
+    run_cmd(["uv", "run", "ruff", "format", "--check", "src/", "tests/"])
+    run_cmd(["uv", "run", "pyright"])
+
+
+@cli.command()
+@click.pass_context
+def test(ctx):
+    """Run tests."""
+    if not IN_CONTAINER:
+        _delegate_to_container(["test"], force=ctx.obj["force"])
+        return
+    run_cmd(["uv", "run", "pytest", "--tb=short", "-q"])
+
+
+@cli.command()
+@click.pass_context
+def fmt(ctx):
+    """Auto-format code."""
+    if not IN_CONTAINER:
+        _delegate_to_container(["fmt"], force=ctx.obj["force"])
+        return
+    run_cmd(["uv", "run", "ruff", "format", "src/", "tests/"])
+    run_cmd(["uv", "run", "ruff", "check", "--fix", "src/", "tests/"])
+
+
+# ---------------------------------------------------------------------------
+# Host-only commands
+# ---------------------------------------------------------------------------
+
+@cli.command()
+def setup():
+    """One-time local setup: configure git hooks."""
+    _require_host("setup")
+    run_cmd(["git", "config", "core.hooksPath", ".githooks"])
+    # Ensure hook scripts are executable
+    hooks_dir = PROJECT_ROOT / ".githooks"
+    for hook in hooks_dir.iterdir():
+        if hook.is_file():
+            hook.chmod(0o755)
+    console.print("[green]Git hooks configured.[/green]")
+    console.print("[dim]Run ./ci check or ./ci test to build the dev container.[/dim]")
+
+
+@cli.command()
+def shell():
+    """Launch an interactive shell in the container."""
+    _require_host("shell")
+    build_image()
+    run_cmd([
+        "docker", "run", "--rm", "-it",
+        "-v", f"{PROJECT_ROOT}:/src:rw",
+        "-w", "/src",
+        "--entrypoint", "bash",
+        IMAGE_NAME,
+    ])
+
+
+@cli.command()
+def clean():
+    """Remove build artifacts."""
+    _require_host("clean")
+    if TARGET_DIR.exists():
+        shutil.rmtree(TARGET_DIR)
+        TARGET_DIR.mkdir()
+        console.print(
+            f"[yellow]Cleaned {TARGET_DIR.relative_to(PROJECT_ROOT)}/[/yellow]"
+        )
+    else:
+        TARGET_DIR.mkdir()
+        console.print("[dim]Nothing to clean[/dim]")
+
+
+@cli.command("rebuild-image")
+def rebuild_image():
+    """Force rebuild Docker image with --no-cache."""
+    _require_host("rebuild-image")
+    if not DOCKERFILE.exists():
+        console.print(
+            f"[red]Dockerfile not found: {DOCKERFILE.relative_to(PROJECT_ROOT)}[/red]"
+        )
+        sys.exit(1)
+    console.print(f"Rebuilding [bold]{IMAGE_NAME}[/bold]...")
+    run_cmd(_docker_build_cmd(["--no-cache"]))
+    console.print("[green]Image rebuilt[/green]")
+
+
+if __name__ == "__main__":
+    cli()

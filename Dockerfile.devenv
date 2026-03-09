@@ -1,0 +1,59 @@
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Host user identity for file permission matching
+ARG HOST_UID=1000
+ARG HOST_GID=1000
+ARG HOST_USER=dev
+ARG HOST_GROUP=dev
+
+# Install base dependencies
+# libatomic1 is required by Node.js (used by pyright)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    git \
+    bash \
+    libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv
+RUN curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
+# Create non-root user matching host UID/GID so mounted files have correct ownership
+RUN groupadd -g ${HOST_GID} -o ${HOST_GROUP} \
+    && useradd -m -u ${HOST_UID} -g ${HOST_GID} -o -s /bin/bash ${HOST_USER}
+
+# Mark /src as safe for git (mounted volume may have different ownership metadata)
+RUN git config --system --add safe.directory /src
+
+USER ${HOST_USER}
+
+ENV HOME=/home/${HOST_USER}
+ENV IN_CONTAINER=1
+ENV PATH="/home/${HOST_USER}/.local/bin:${PATH}"
+
+# Pre-install project dependencies and dev tools to warm the image.
+# Copy only dependency-defining files first for better layer caching.
+COPY --chown=${HOST_UID}:${HOST_GID} pyproject.toml /src/pyproject.toml
+COPY --chown=${HOST_UID}:${HOST_GID} src/dagent/__init__.py /src/src/dagent/__init__.py
+
+WORKDIR /src
+
+# Install project in editable mode with dev dependencies.
+# This pre-populates the uv cache so subsequent runs are fast.
+RUN uv sync
+
+# Pre-warm the CI script's uv environment (click, rich) so the first
+# `uv run --script ./ci` inside the container is an instant cache hit.
+RUN printf '%s\n' \
+    '# /// script' \
+    '# requires-python = ">=3.12"' \
+    '# dependencies = ["click>=8.1.0", "rich>=13.0.0"]' \
+    '# ///' \
+    '' > /tmp/warmup.py \
+    && uv run --script /tmp/warmup.py \
+    && rm /tmp/warmup.py
+
+ENTRYPOINT ["/bin/bash", "-c"]

@@ -4,10 +4,10 @@
 This implementation plan is based on: [architecture/in_development/initial-project-setup/DESIGN.md](/home/svdh/code/ai_tools/dagent/architecture/in_development/initial-project-setup/DESIGN.md)
 
 ## Status Overview
-- **Overall Status**: In Progress
-- **Current Phase**: Phase 3: Quality Gates + Project Conventions
-- **Current Step**: Step 3.1
-- **Completed Steps**: 4 / 5
+- **Overall Status**: Completed
+- **Current Phase**: All phases complete
+- **Current Step**: All steps complete
+- **Completed Steps**: 5 / 5
 - **Last Updated**: 2026-03-09
 
 ## How to Use This Plan
@@ -570,17 +570,17 @@ All files created per design spec. Deviation: added `libatomic1` to Dockerfile a
 ---
 
 ### Phase 3: Quality Gates + Project Conventions
-**Phase Status**: Not Started
+**Phase Status**: Completed
 
 This phase adds the quality enforcement layer (Git hooks) and project conventions file (CLAUDE.md). This is the final step and depends on the CI script and Docker image being fully functional.
 
 ---
 
 #### Step 3.1: Git Hooks + CLAUDE.md + Setup Command
-**Status**: In Progress
+**Status**: Completed
 **Started**: 2026-03-09
-**Completed**:
-**PR/Commit**:
+**Completed**: 2026-03-09
+**PR/Commit**: 7616cb1
 
 **Objective**: Create the Git hooks for pre-commit and pre-push quality checks, the CLAUDE.md conventions file, and verify the `./ci setup` command activates the hooks. After this step, the full project scaffolding is complete with automated quality gates.
 
@@ -676,7 +676,7 @@ Expected: Exit code 0
 **Dependencies**: Requires Step 2.1 to be completed first (hooks delegate to `./ci check` and `./ci test`)
 
 **Implementation Notes**:
-[Filled in during implementation]
+All files created per design spec. Pre-commit hook runs `./ci check`, pre-push runs `./ci check` + `./ci test`. CLAUDE.md contains all required sections. `./ci setup` correctly configures core.hooksPath. The pre-commit hook was verified working during the git commit itself -- it ran `./ci check` in the container and passed. All 10 verification assertions pass.
 
 ---
 
@@ -712,6 +712,7 @@ Track major milestones and decisions during implementation:
 - **Step 1.2 completed** (e432818): Created CLI stub (Click group), IR stub, and 3 smoke tests. `dagent --version` and `dagent --help` work correctly.
 - **Step 1.3 completed** (3063f7e): Created pyrightconfig.json with strict mode. Ruff check, ruff format, and pyright all pass cleanly. Phase 1 complete.
 - **Step 2.1 completed** (c6b9552): Created Dockerfile.devenv and CI script. All 8 subcommands work. Docker image builds. Added libatomic1 for pyright/node compatibility.
+- **Step 3.1 completed** (7616cb1): Created git hooks, CLAUDE.md, and verified ./ci setup. Pre-commit hook validated during commit. All phases complete.
 
 ## Future Enhancements
 
